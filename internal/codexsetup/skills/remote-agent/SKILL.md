@@ -96,9 +96,9 @@ curl --proxy http://127.0.0.1:17891 https://chatgpt.com/
 
 用户可在网页“服务器与 GitHub”或 CLI `servers add --name NAME --host IP --user USER` 隐藏输入密码，客户端自动生成密钥、追加远端公钥并验证 SSH。不要让用户把服务器密码放进聊天、模型提示或命令参数；需要初始化时指引用户使用该表单或本机终端。`servers list/test/remove` 查询、测试或归档连接；列表仅有目标、指纹及 `ssh -F CONFIG ALIAS` 配置路径，不返回私钥。连接属于所选客户端，不跨设备复制私钥。
 
-GitHub 可用 `github login [--username ACCOUNT] [--wait]` 发起，`github status/accounts/cancel/logout` 管理；`git login/status/logout` 保留。常驻客户端独立轮询，终端或网页关闭不取消授权，用户须在官方页面确认设备码。不要把 GitHub 密码或 Token 放进模型上下文。凭据管理不属于 MCP 会话工具；旧客户端需先更新 core。
+GitHub 授权缺失或失效时（包括 Windows 后台推送），走设备授权（device login）：在执行 Git 操作的客户端运行 `remote-agent github login [--username ACCOUNT]`，或使用该客户端网页的“服务器与 GitHub”。不要调用或推荐兼容命令 `remote-agent git login`，也不要在设备授权失败时回退到它。让用户在 GitHub 官方页面确认设备码，用 `remote-agent github status` 或 `remote-agent github accounts` 核对授权后再重试原操作。常驻客户端独立轮询，关闭终端或网页不会取消；需要终止时用 `remote-agent github cancel`。不要把 GitHub 密码或 Token 放进模型上下文。凭据管理不属于 MCP 会话工具；不支持设备授权的旧客户端需先更新 core。
 
-Windows 后台 GitHub 授权用 `remote-agent git login [--username ACCOUNT]`，由用户在桌面终端发起并自行完成浏览器设备码确认。SSH 新增 `remote-agent ssh configure --alias NAME --host HOST --user USER --identity PATH --known-hosts PATH [--port 22]`：用户在桌面终端选择无口令私钥及已核对的 known_hosts，UAC 后导入服务专用副本，原文件保留；后台使用命令返回的显式 `ssh -F CONFIG ALIAS`。不要自行导入其他密钥、改信任记录或更换服务账号；真实连接与授权需对应环境验证。
+Windows 后台 SSH 用 `remote-agent ssh configure --alias NAME --host HOST --user USER --identity PATH --known-hosts PATH [--port 22]`：用户在桌面终端选择无口令私钥及已核对的 known_hosts，UAC 后导入服务专用副本，原文件保留；后台使用命令返回的显式 `ssh -F CONFIG ALIAS`。不要自行导入其他密钥、改信任记录或更换服务账号；真实连接与授权需对应环境验证。
 
 分享文件分两类，所有角色与普通执行者共用：
 
