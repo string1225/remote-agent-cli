@@ -5,7 +5,7 @@ const test = require('node:test');
 const source = fs.readFileSync(process.env.UI_TEST_APP_SOURCE || 'web/app.js', 'utf8');
 
 function harness(reply) {
-  const elements = new Map(), cached = [];
+  const elements = new Map(), cached = [], renderedErrors = [];
   const state = {
     user:{id:'user'}, selected:{id:'client'}, serviceId:'project',
     session:{id:'session', taskId:'task', taskStatus:'running'}, sessions:[],
@@ -19,12 +19,13 @@ function harness(reply) {
     },
     WorkspaceCache:{write() {}}, rpc:reply, service:() => ({}),
     renderSessions() {}, cacheCurrentSession:() => cached.push({...state.session}),
+    renderChat() { renderedErrors.push(state.session.taskError); sandbox.setRunning(); },
     Map, Set,
   };
   vm.createContext(sandbox);
   vm.runInContext(source.slice(source.indexOf('function setRunning('), source.indexOf('function resetWorkspace(')), sandbox);
   vm.runInContext(source.slice(source.indexOf('async function refreshSessions('), source.indexOf('let sessionSignature')), sandbox);
-  return {...sandbox, cached};
+  return {...sandbox, cached, renderedErrors};
 }
 
 for (const status of ['done', 'failed', 'cancelled']) {
@@ -48,6 +49,14 @@ test('completion for another task or session cannot enable sending', async () =>
   await h.refreshSessions(false, true);
   assert.equal(h.$('send-run').disabled, true);
   assert.equal(h.state.session.taskStatus, 'running');
+});
+
+test('a terminal error from the session list is visible while history is unavailable', async () => {
+  const h = harness(async () => ({sessions:[{id:'session', taskId:'task', taskStatus:'failed', taskError:'Codex CLI 无法启动'}], nextCursor:0}));
+  h.setRunning();
+  await h.refreshSessions(false, true);
+  assert.deepEqual(h.renderedErrors, ['Codex CLI 无法启动']);
+  assert.equal(h.$('send-run').disabled, false);
 });
 
 test('completion does not bypass submission, permissions, or connection checks', async () => {

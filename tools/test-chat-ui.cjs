@@ -26,7 +26,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
         state.selected = {id:'test-client', name:'测试客户端'};
         state.services = [{id:'project', name:'remote-agent-cli', provider:'codex', workspace:'C:\\Users\\junte\\Code'}];
         state.serviceId = 'project';
-        state.session = {id:'test-session', serviceId:'project', title:'会话显示验证', taskId:'task', taskStatus:'running'};
+        state.session = {id:'test-session', serviceId:'project', title:'会话显示验证', updatedAt:Date.parse('2026-11-04T10:00:00+08:00'), taskId:'task', taskStatus:'running'};
         state.sessions = [state.session];
         state.peer = {ws:{readyState:WebSocket.OPEN}};
         state.permissionMode = 'full';
@@ -121,11 +121,62 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       assert.equal(await timing.first().textContent(), '完成于 2026/11/04 10:02:03 · 总耗时 2分3秒');
       assert.equal(await timing.nth(1).textContent(), '完成于 2026/11/04 13:01:05 · 总耗时 2小时1分5秒');
       assert.equal(await timing.nth(1).isVisible(), true);
+
+      const modelFailure = "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account.";
+      await page.evaluate(message => {
+        const upstream = JSON.stringify({type:'error', status:400, error:{message, code:'model_not_found', subreason:'model_not_in_accessible_catalog'}});
+        const frame = JSON.stringify({type:'turn.failed', error:{message:upstream}}) + '\n';
+        state.session.taskId = 'model-failure';
+        state.session.taskStatus = 'running';
+        state.entries = [
+          {seq:1, turnId:'previous', role:'user', kind:'message', text:'上一轮'},
+          {seq:2, turnId:'previous', role:'system', kind:'stderr', text:JSON.stringify({type:'error', message:'Transient retry'}) + '\n'},
+          {seq:3, turnId:'previous', role:'system', kind:'done', text:''},
+          {seq:4, turnId:'model-failure', role:'user', kind:'message', text:'继续处理这个项目'},
+          {seq:5, turnId:'model-failure', role:'system', kind:'stderr', text:'PRIVATE STDERR\n'},
+          {seq:6, turnId:'model-failure', role:'system', kind:'stderr', text:JSON.stringify({type:'error', message:upstream}) + '\n'},
+          {seq:7, turnId:'model-failure', role:'system', kind:'stderr', text:frame.slice(0, 85)},
+          {seq:8, turnId:'model-failure', role:'system', kind:'stderr', text:frame.slice(85)},
+        ];
+        renderChat();
+      }, modelFailure);
+      const runError = page.locator('.message.system');
+      assert.equal(await runError.count(), 0, 'retry and ongoing errors must not be shown as failed turns');
+      await page.evaluate(() => {
+        state.session.taskStatus = 'failed';
+        state.session.taskError = 'exit status 1';
+        mergeEntries([{seq:9, turnId:'model-failure', role:'system', kind:'error', text:'exit status 1'}]);
+      });
+      assert.equal(await runError.count(), 1, 'one error card per failed turn');
+      assert.equal(await runError.locator('.message-text').textContent(), `HTTP 400 · model_not_found\n${modelFailure}`);
+      assert.equal(await runError.locator('.message-text').isVisible(), true);
+      assert.doesNotMatch(await page.locator('#messages').innerText(), /PRIVATE STDERR|Transient retry|exit status 1/);
+      if (process.env.UI_TEST_FAILURE_SCREENSHOT && width === 1440) {
+        const {x, y, width} = await page.locator('#chat-pane').boundingBox();
+        const {y: errorY, height} = await runError.boundingBox();
+        await page.screenshot({path:process.env.UI_TEST_FAILURE_SCREENSHOT, clip:{x, y, width, height:Math.ceil(errorY + height - y + 56)}});
+      }
+      await page.evaluate(() => {
+        state.session.taskId = 'startup-failure';
+        state.session.taskError = 'Codex CLI 无法启动';
+        mergeEntries([{seq:10, turnId:'startup-failure', role:'user', kind:'message', text:'再次发送'}]);
+      });
+      assert.equal(await runError.count(), 2);
+      assert.equal(await runError.last().locator('.message-text').textContent(), 'Codex CLI 无法启动');
+      await page.evaluate(() => {
+        state.session.taskError = 'exit status 1';
+        mergeEntries([
+          {seq:11, turnId:'startup-failure', role:'system', kind:'stderr', text:'error: authentication rejected for Bearer fixture-token-only\n'},
+          {seq:12, turnId:'startup-failure', role:'system', kind:'error', text:'exit status 1'},
+        ]);
+      });
+      assert.equal(await runError.count(), 2, 'metadata and persisted errors should share a card');
+      assert.equal(await runError.last().locator('.message-text').textContent(), 'authentication rejected for [凭据已隐藏]');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, 'no horizontal overflow');
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('PASS: desktop/mobile layout, per-turn completion time and total duration, cached-history rendering, keyboard toggle, expansion survives refresh, completion restores sending, tool output remains hidden');
+    console.log('PASS: desktop/mobile chat, persisted timing, keyboard details, send recovery, private tool output, and actionable Codex errors');
   } finally {
     await browser.close();
   }

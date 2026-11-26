@@ -560,8 +560,9 @@ async function refreshSessions(more = false, quiet = false) {
       ["queued", "running"].includes(state.session.taskStatus) &&
       ["done", "failed", "cancelled"].includes(current.taskStatus)) {
     state.session = {...state.session, taskStatus:current.taskStatus, taskError:current.taskError};
-    setRunning(state.running);
     cacheCurrentSession();
+    if (current.taskStatus === "failed" && current.taskError) renderChat();
+    else setRunning(state.running);
   }
   renderSessions();
 }
@@ -796,6 +797,40 @@ function toolInvocation(text) {
   // invocation lines; continuation chunks can contain entire skill files.
   return text.startsWith("$ ") || text.startsWith("工具调用：") ? text.split("\n", 1)[0].slice(0, 1200) + "\n" : "";
 }
+function codexFailureFromStderr(stderr) {
+  const parse = text => {
+    try { return JSON.parse(text); } catch { return null; }
+  };
+  const describe = text => {
+    const message = text.trim().replace(/\b(?:Bearer|Basic)\s+[a-z0-9+/_=.-]{8,}|\b(?:sk-|ra_codex_)[a-z0-9_-]{12,}/gi, "[凭据已隐藏]");
+    return message.length > 1800 ? message.slice(0, 1800) + "…" : message;
+  };
+  let lastError = "", failedTurn = "", cliError = "";
+  for (const line of stderr.split("\n")) {
+    const plain = /^\s*error:\s*(.+)/i.exec(line);
+    if (plain) cliError = describe(plain[1]);
+    if (!line.trimStart().startsWith("{")) continue;
+    const frame = parse(line);
+    if (frame?.type !== "turn.failed" && frame?.type !== "error") continue;
+    const error = frame.error ?? frame;
+    if (typeof error.message !== "string") continue;
+    const rawMessage = error.message.trim();
+    // Older Codex versions put the HTTP error object inside a JSON string.
+    const wrapped = rawMessage.startsWith("{");
+    const upstream = wrapped ? parse(rawMessage) : null;
+    const details = wrapped ? upstream?.error : error;
+    if (typeof details?.message !== "string") continue;
+    const message = describe(details.message);
+    if (!message) continue;
+    const status = [upstream?.status, details.status, frame.status].find(value => Number.isInteger(value) && value >= 400 && value < 600);
+    const code = typeof details.code === "string" && /^[a-z0-9_.-]{1,80}$/i.test(details.code) ? details.code : "";
+    const heading = [status && `HTTP ${status}`, code].filter(Boolean).join(" · ");
+    const text = [heading, message].filter(Boolean).join("\n");
+    if (frame.type === "turn.failed") failedTurn = text;
+    else lastError = text;
+  }
+  return failedTurn || lastError || cliError;
+}
 function turnTimingText(timing) {
   if (!timing?.completedAt) return "";
   const completed = new Date(timing.completedAt).toLocaleString("zh-CN", {
@@ -842,6 +877,7 @@ function renderChat() {
     return;
   }
   const groups = [], timings = new Map();
+  const codexStderr = (state.session.provider || service()?.provider) === "codex" ? new Map() : null;
   for (const e of state.entries) {
     // Use persisted timestamps so each turn keeps its own completion metadata
     // through polling, pagination and cached-history reloads.
@@ -854,6 +890,11 @@ function renderChat() {
     if (e.kind === "done") continue;
     if (e.kind === "report" && e.report) {
       groups.push({key:`report/${e.report.id}`,role:"assistant",kind:"report",text:e.text,tools:"",report:e.report});
+      continue;
+    }
+    if (codexStderr && e.role === "system" && e.kind === "stderr" && e.turnId) {
+      const tail = (codexStderr.get(e.turnId) || "") + e.text;
+      codexStderr.set(e.turnId, tail.slice(-128 * 1024));
       continue;
     }
     if (e.role === "system" && !["tool", "error"].includes(e.kind)) continue;
@@ -871,11 +912,22 @@ function renderChat() {
     if (tool) g.tools += text;
     else g.text += text;
   }
+  const {taskId, taskStatus, taskError} = state.session;
+  if (taskStatus === "failed" && taskId && taskError?.trim()) {
+    const key = `${taskId}/system/error`;
+    if (!groups.some(g => g.key === key)) {
+      groups.push({key, role:"system", kind:"error", text:taskError, tools:"", turnId:taskId});
+    }
+  }
   const existing = new Map(
     [...container.children].map((el) => [el.dataset.key, el]),
   );
   const keep = new Set();
   for (const g of groups) {
+    if (g.role === "system" && g.kind === "error" && /^exit status (?:-?\d+|0x[\da-f]+)$/i.test(g.text.trim())) {
+      const stderr = codexStderr?.get(g.turnId);
+      if (stderr) g.text = codexFailureFromStderr(stderr) || g.text;
+    }
     if (!g.text.trim() && !g.tools.trim()) continue;
     keep.add(g.key);
     let el = existing.get(g.key);
@@ -889,7 +941,7 @@ function renderChat() {
       el = node(
         g.role === "system" ? "details" : "article",
         undefined,
-        "message " + g.role,
+        "message " + g.role + (g.kind === "error" ? " run-error" : ""),
       );
       el.dataset.key = g.key;
       const label =
