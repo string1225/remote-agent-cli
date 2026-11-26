@@ -8,7 +8,6 @@ import (
 	"github.com/string1225/remote-agent-cli/internal/codexsetup"
 	"github.com/string1225/remote-agent-cli/internal/protocol"
 	"github.com/string1225/remote-agent-cli/internal/store"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -34,6 +33,9 @@ type MaintenanceOperation struct {
 	Total           int64  `json:"total,omitempty"`
 	StartedAt       int64  `json:"startedAt"`
 	UpdatedAt       int64  `json:"updatedAt"`
+
+	FailedStage  string                          `json:"failedStage,omitempty"`
+	HTTPResponse *codexsetup.HTTPResponseDetails `json:"httpResponse,omitempty"`
 }
 type maintenanceState struct {
 	mu            sync.Mutex
@@ -57,7 +59,7 @@ func (a *Agent) maintenanceState() *maintenanceState {
 		m := &maintenanceState{agentID: id, ctx: context.Background()}
 		if path != "" {
 			m.path = filepath.Join(filepath.Dir(path), "maintenance.json")
-			if raw, e := os.ReadFile(m.path); e == nil && len(raw) <= 128<<10 {
+			if raw, e := os.ReadFile(m.path); e == nil && len(raw) <= 512<<10 {
 				_ = json.Unmarshal(raw, &m.items)
 			}
 		}
@@ -312,8 +314,13 @@ func (a *Agent) runMaintenance(parent context.Context, op MaintenanceOperation) 
 	if err != nil {
 		_ = m.change(op.ID, func(v *MaintenanceOperation) {
 			v.Status = "failed"
+			v.FailedStage = v.Stage
 			v.Stage = "error"
 			v.Message = boundedMaintenanceError(err)
+			var responseError *codexsetup.HTTPResponseError
+			if errors.As(err, &responseError) {
+				v.HTTPResponse = &responseError.Details
+			}
 		})
 		return
 	}
@@ -365,16 +372,31 @@ func (a *Agent) installRemoteCodex(ctx context.Context, op MaintenanceOperation,
 		}
 	}
 	bin := filepath.Join(filepath.Dir(c.Path), "bin")
-	client := &http.Client{Timeout: 25 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &maintenanceDownloadTransport{base: http.DefaultTransport, report: func(n, total int64) {
-		_ = a.maintenanceState().change(op.ID, func(v *MaintenanceOperation) {
-			v.Stage = "download"
-			v.Message = "正在下载官方 Codex CLI"
-			v.Downloaded = n
-			v.Total = total
-		})
-	}, stage: set}}
-	set("release", "正在获取官方 Codex CLI 发布信息")
-	path, err := codexsetup.Install(ctx, c.Server+"/install/codex-release", bin, runtime.GOOS, runtime.GOARCH, client)
+	client := &http.Client{Timeout: 25 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	var lastDownloadReport time.Time
+	report := func(progress codexsetup.Progress) {
+		switch progress.Stage {
+		case "release":
+			set("release", "正在获取官方 Codex CLI 发布信息")
+		case "download", "verify":
+			message := "正在下载官方 Codex CLI"
+			if progress.Stage == "verify" {
+				message = "下载完成，正在校验 Codex CLI"
+			} else if progress.Downloaded > 0 && time.Since(lastDownloadReport) < 500*time.Millisecond {
+				return
+			}
+			lastDownloadReport = time.Now()
+			_ = a.maintenanceState().change(op.ID, func(v *MaintenanceOperation) {
+				v.Stage = "download"
+				v.Message = message
+				v.Downloaded = progress.Downloaded
+				v.Total = progress.Total
+			})
+		case "extract":
+			set("installing", "正在安装完整 Codex 包")
+		}
+	}
+	path, err := codexsetup.InstallWithProgress(ctx, c.Server+"/install/codex-release", bin, runtime.GOOS, runtime.GOARCH, client, report)
 	if err != nil {
 		return err
 	}
@@ -398,40 +420,6 @@ func (a *Agent) installRemoteCodex(ctx context.Context, op MaintenanceOperation,
 	return a.maintenanceState().change(op.ID, func(v *MaintenanceOperation) { v.AfterVersion = version })
 }
 
-type maintenanceDownloadTransport struct {
-	base   http.RoundTripper
-	report func(int64, int64)
-	stage  func(string, string)
-}
-
-func (t *maintenanceDownloadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	res, err := t.base.RoundTrip(req)
-	if err == nil && res.StatusCode == 200 && strings.Contains(req.URL.Path, "/downloads/") {
-		res.Body = &maintenanceDownloadBody{ReadCloser: res.Body, total: res.ContentLength, report: t.report, stage: t.stage}
-	}
-	return res, err
-}
-
-type maintenanceDownloadBody struct {
-	io.ReadCloser
-	n, total int64
-	last     time.Time
-	report   func(int64, int64)
-	stage    func(string, string)
-}
-
-func (b *maintenanceDownloadBody) Read(p []byte) (int, error) {
-	n, err := b.ReadCloser.Read(p)
-	b.n += int64(n)
-	if time.Since(b.last) > 500*time.Millisecond || err != nil {
-		b.last = time.Now()
-		b.report(b.n, b.total)
-	}
-	if err == io.EOF {
-		b.stage("installing", "下载完成，正在校验并安装完整 Codex 包")
-	}
-	return n, err
-}
 func probeManagedCodex(path string) Provider {
 	p := Provider{Name: "codex", Path: path}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

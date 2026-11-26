@@ -50,7 +50,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       };
     });
     await page.addStyleTag({ path: path.resolve('web/style.css') });
+    await page.addStyleTag({ path: path.resolve('web/workspace.css') });
     await page.addStyleTag({ path: path.resolve('web/maintenance.css') });
+    await page.addStyleTag({ path: path.resolve('web/theme.css') });
     await page.addScriptTag({ path: path.resolve('web/device-maintenance.js') });
     const device = { id: 'target-device', name: '测试电脑', os: 'windows', online: true };
     await page.evaluate(d => prepareMaintenanceMenu({ ...d, online: false }), device);
@@ -85,13 +87,52 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.waitForFunction(() => $('maintenance-version').textContent.includes('1.2.3'));
     assert.equal(await page.locator('#maintenance-start').isEnabled(), true);
     await page.locator('#maintenance-close').click();
+    const responseBody = '该域名被安全策略拦截。\n请查看域名拦截记录后重试。';
+    await page.evaluate(body => {
+      document.documentElement.dataset.theme = 'dark';
+      fixture.completed = false;
+      fixture.operation = {
+        id: 'failed-operation', kind: 'codex', status: 'failed', stage: 'error', failedStage: 'release',
+        message: 'Codex release metadata returned HTTP 403',
+        httpResponse: { statusCode: 403, url: 'https://codex.example.test/agents/install/codex-release', body },
+      };
+    }, responseBody);
+    const mac = { ...device, id: 'mac-fixture', name: '测试 Mac', os: 'darwin' };
+    await page.evaluate(d => openDeviceMaintenance(d, 'codex'), mac);
+    const details = page.locator('#maintenance-response');
+    const body = page.locator('#maintenance-response-body');
+    await details.waitFor();
+    assert.equal(await body.isHidden(), true);
+    assert.equal(await page.locator('.maintenance-steps .failed').innerText(), '准备');
+    assert.equal(await page.locator('.maintenance-steps .done').count(), 0);
+    await details.locator('summary').click();
+    assert.equal(await page.locator('#maintenance-response-status').innerText(), '403');
+    assert.equal(await page.locator('#maintenance-response-url').innerText(), 'https://codex.example.test/agents/install/codex-release');
+    assert.equal(await body.innerText(), responseBody);
+    if (process.env.MAINTENANCE_SCREENSHOT) {
+      await page.locator('#device-maintenance-dialog').screenshot({ path: process.env.MAINTENANCE_SCREENSHOT });
+    }
+    await page.locator('#maintenance-close').click();
+    await page.evaluate(() => { fixture.operation.httpResponse.body = '<img src=x onerror="window.responseExecuted=true">'; });
+    await page.evaluate(d => openDeviceMaintenance(d, 'codex'), mac);
+    await details.waitFor();
+    assert.equal(await body.isHidden(), true);
+    await details.locator('summary').click();
+    assert.match(await body.innerText(), /^<img/);
+    assert.equal(await body.locator('img').count(), 0);
+    await page.locator('#maintenance-close').click();
+    await page.evaluate(() => { delete fixture.operation.httpResponse; delete fixture.operation.failedStage; });
+    await page.evaluate(d => openDeviceMaintenance(d, 'codex'), mac);
+    await page.waitForFunction(() => $('maintenance-message').textContent.includes('HTTP 403'));
+    assert.equal(await details.isHidden(), true);
+    await page.locator('#maintenance-close').click();
     await page.evaluate(() => showInstallCommands({ repair: true, agent: { id: 'target-device', name: '目标电脑', hostname: 'old-host' }, windows: 'remote-agent connect --client-id target-device' }));
     assert.match(await page.locator('#repair-target-client').innerText(), /target-device.*old-host/);
     assert.match(await page.locator('#enroll-command-note').innerText(), /BIND/);
     await page.evaluate(() => showInstallCommands({ agent: { id: 'new-client' } }));
     assert.equal(await page.locator('#repair-target-client').count(), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS: submenu, offline/project state, target ID, lost-ack idempotency, download progress, reopen during installation and completion');
+    console.log('PASS: maintenance controls, lost-ack idempotency, download progress, reopen, and safe expandable HTTP failure details');
   } catch (error) {
     if (page) console.error(await page.locator('#device-maintenance-dialog').innerText());
     throw error;

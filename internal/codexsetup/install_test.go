@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,45 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestInstallReportsBoundedDownloadError(t *testing.T) {
+	for _, tc := range []struct {
+		name, mediaType, body, want string
+		truncated                   bool
+	}{
+		{"truncated text", "text/plain", strings.Repeat("x", 3000), strings.Repeat("x", 2048), true},
+		{"credential in JSON", "application/json", `{"access_token":"private-fixture"}`, "", false},
+		{"echoed query", "text/plain", "download failed: ticket=private-fixture", "", false},
+		{"binary error", "application/octet-stream", "binary-fixture", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var site *httptest.Server
+			site = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/release" {
+					name, _ := AssetName("darwin", "arm64")
+					_ = json.NewEncoder(w).Encode(Release{Assets: []Asset{{
+						Name: name, Digest: "sha256:" + strings.Repeat("0", 64), URL: site.URL + "/archive?ticket=private-fixture",
+					}}})
+					return
+				}
+				w.Header().Set("Content-Type", tc.mediaType)
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer site.Close()
+
+			_, err := Install(context.Background(), site.URL+"/release", t.TempDir(), "darwin", "arm64", site.Client())
+			var response *HTTPResponseError
+			if !errors.As(err, &response) {
+				t.Fatalf("expected HTTP response error, got %v", err)
+			}
+			want := HTTPResponseDetails{StatusCode: http.StatusBadGateway, URL: site.URL + "/archive", Body: tc.want, Truncated: tc.truncated}
+			if response.Details != want || err.Error() != "Codex download returned HTTP 502" {
+				t.Fatalf("unexpected download error: %v, URL %q, preview bytes %d, truncated %v", err, response.Details.URL, len(response.Details.Body), response.Details.Truncated)
+			}
+		})
+	}
+}
 
 func installFixture(t *testing.T, archive []byte, bin, goos string) (string, error) {
 	t.Helper()

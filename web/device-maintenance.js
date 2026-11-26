@@ -5,7 +5,24 @@
   const submenu=node("div",undefined,"context-menu maintenance-submenu");submenu.role="menu";submenu.hidden=true;submenu.setAttribute("aria-label","客户端更新与工具");
   const clientButton=node("button","更新客户端"),codexButton=node("button","安装／更新 Codex CLI");for(const button of [clientButton,codexButton]){button.type="button";button.role="menuitem";submenu.append(button)}document.body.append(submenu);
   const dialog=node("dialog");dialog.id="device-maintenance-dialog";dialog.setAttribute("aria-labelledby","device-maintenance-title");
-  dialog.innerHTML='<div class="dialog-head"><h2 id="device-maintenance-title">客户端维护</h2><button class="icon-button" type="button" aria-label="关闭">×</button></div><p id="maintenance-target" class="muted"></p><p id="maintenance-version" class="small muted"></p><ol class="maintenance-steps"><li>准备</li><li>下载与校验</li><li>安装或切换</li><li>确认结果</li></ol><p id="maintenance-message" class="progress-message" role="status"></p><progress id="maintenance-progress" max="1" hidden></progress><p id="maintenance-bytes" class="small muted"></p><a id="maintenance-msi" class="secondary" hidden>下载 Windows 安装包</a><div class="maintenance-actions"><button id="maintenance-start" type="button" class="primary">开始更新</button><button id="maintenance-close" type="button" class="secondary">关闭</button></div><p class="small muted">操作在所选客户端上执行。关闭窗口不会取消，之后可重新打开查看结果；任务和录音进行中时请先完成它们。</p>';
+  dialog.innerHTML=`
+    <div class="dialog-head"><h2 id="device-maintenance-title">客户端维护</h2><button class="icon-button" type="button" aria-label="关闭">×</button></div>
+    <p id="maintenance-target" class="muted"></p><p id="maintenance-version" class="small muted"></p>
+    <ol class="maintenance-steps"><li>准备</li><li>下载与校验</li><li>安装或切换</li><li>确认结果</li></ol>
+    <p id="maintenance-message" class="progress-message" role="status"></p>
+    <details id="maintenance-response" hidden>
+      <summary>详细响应</summary>
+      <dl class="maintenance-response-meta">
+        <dt>请求地址</dt><dd id="maintenance-response-url"></dd>
+        <dt>HTTP 状态</dt><dd id="maintenance-response-status"></dd>
+      </dl>
+      <pre id="maintenance-response-body"></pre>
+      <p id="maintenance-response-note" class="small muted" hidden></p>
+    </details>
+    <progress id="maintenance-progress" max="1" hidden></progress><p id="maintenance-bytes" class="small muted"></p>
+    <a id="maintenance-msi" class="secondary" hidden>下载 Windows 安装包</a>
+    <div class="maintenance-actions"><button id="maintenance-start" type="button" class="primary">开始更新</button><button id="maintenance-close" type="button" class="secondary">关闭</button></div>
+    <p class="small muted">操作在所选客户端上执行。关闭窗口不会取消，之后可重新打开查看结果；任务和录音进行中时请先完成它们。</p>`;
   document.body.append(dialog);let device,current,kind,operation,rpcClient,timer,requestId,revision=0;
   const requestKey=()=>`remote-agent.maintenance.${current.id}.${kind}`;
   function rememberRequest(value){requestId=value;try{if(value)localStorage.setItem(requestKey(),value);else localStorage.removeItem(requestKey())}catch{}}
@@ -26,10 +43,26 @@
     close(){this.closed=true;clearInterval(this.ping);this.ws?.close()}
   }
   const active=()=>operation&&["queued","running"].includes(operation.status);
+  function renderHTTPResponse(response) {
+    const details = $("maintenance-response");
+    details.hidden = !response;
+    if (!response) details.open = false;
+    $("maintenance-response-url").textContent = response?.url ?? "";
+    $("maintenance-response-status").textContent = response?.statusCode ?? "";
+    const body = $("maintenance-response-body");
+    body.textContent = response?.body ?? "";
+    body.hidden = !response?.body;
+    const note = $("maintenance-response-note");
+    note.hidden = !response || (!!response.body && !response.truncated);
+    note.textContent = response?.truncated ? "正文仅显示开头。" : "此响应没有可显示的正文。";
+  }
   function render(){
-    const stages={queued:0,preparing:0,release:0,download:1,installing:2,checking_binary:2,checking_tasks:2,restarting:2,verifying:3,rollback:3,complete:4,error:3,interrupted:3,check_required:3};const step=stages[operation?.stage]??0;
-    [...dialog.querySelectorAll(".maintenance-steps li")].forEach((li,i)=>li.className=i<step?"done":i===step?"current":"");
-    $("maintenance-message").textContent=operation?.message||"检查客户端版本和环境后，点击开始。";$("maintenance-message").className="progress-message"+(operation?.status==="failed"?" error":"");
+    const failed = operation?.status === "failed";
+    const stages={queued:0,preparing:0,release:0,download:1,installing:2,checking_binary:2,checking_tasks:2,restarting:2,verifying:3,rollback:3,complete:4,interrupted:3,check_required:3};
+    const step = stages[operation?.failedStage || operation?.stage] ?? (failed ? -1 : 0);
+    [...dialog.querySelectorAll(".maintenance-steps li")].forEach((li,i)=>li.className=i<step?"done":i===step?(failed?"failed":"current"):"");
+    $("maintenance-message").textContent=operation?.message||"检查客户端版本和环境后，点击开始。";$("maintenance-message").className="progress-message"+(failed?" error":"");
+    renderHTTPResponse(failed ? operation.httpResponse : null);
     $("maintenance-start").disabled=!!active();$("maintenance-start").textContent=operation?.status==="failed"?"重试":kind==="codex"?"安装／更新 Codex CLI":"更新客户端";
     const show=active()&&operation.stage==="download";$("maintenance-progress").hidden=!show;$("maintenance-bytes").textContent="";if(show){if(operation.total>0){$("maintenance-progress").value=Math.min(1,(operation.downloaded||0)/operation.total);$("maintenance-bytes").textContent=`${((operation.downloaded||0)/1048576).toFixed(1)} / ${(operation.total/1048576).toFixed(1)} MiB`}else{$("maintenance-progress").removeAttribute("value");if(operation.downloaded)$("maintenance-bytes").textContent=`已下载 ${(operation.downloaded/1048576).toFixed(1)} MiB`}}
     if(operation?.afterVersion)$("maintenance-version").textContent=(operation.beforeVersion?"更新前版本："+operation.beforeVersion+" · ":"")+"更新后版本："+operation.afterVersion;
@@ -40,7 +73,7 @@
     try{const metadata=await rpcClient.call("services.list");if(revision!==stamp||!dialog.open)return;$("maintenance-version").textContent="客户端版本："+(metadata.clientVersion||"未知")+(kind==="codex"?(metadata.providers?.codex?.available?" · Codex CLI 可用":" · 尚未检测到 Codex CLI"):"");if(!metadata.remoteMaintenance||kind==="client"&&!metadata.remoteClientUpdate){$("maintenance-message").textContent=next.os==="windows"?"请先安装支持远程维护的新版 MSI，完成一次宿主升级后可在这里更新。":"请先在目标电脑运行 remote-agent update 并重启客户端，以启用远程更新。之后可直接在这里更新，无需重新绑定或安装脚本。";$("maintenance-msi").hidden=next.os!=="windows";$("maintenance-msi").href=location.origin+basePath+"/downloads/remote-agent-windows-"+(next.arch==="arm64"?"arm64":"amd64")+".msi";return}$("maintenance-start").disabled=false;const latest=await rpcClient.call("maintenance.status");if(revision!==stamp||!dialog.open)return;if(latest?.id&&(["queued","running"].includes(latest.status)||latest.kind===kind)){operation=latest;render();if(active())watch(stamp)}}catch(error){if(revision===stamp&&dialog.open)$("maintenance-message").textContent=error.message}
   }
   $("maintenance-start").onclick=async()=>{const stamp=revision;$("maintenance-start").disabled=true;if(!requestId)rememberRequest(crypto.randomUUID());try{const next=await rpcClient.call("maintenance.start",{kind,requestId});if(revision!==stamp||!dialog.open)return;operation=next;render();watch(stamp)}catch(error){if(revision===stamp&&dialog.open){$("maintenance-message").textContent=error.message+"；重试会核对同一请求，避免重复安装。";$("maintenance-start").disabled=false}}};
-  clientButton.onclick=()=>open(device,"client");codexButton.onclick=()=>open(device,"codex");dialog.querySelector(".icon-button").onclick=()=>dialog.close();$("maintenance-close").onclick=()=>dialog.close();dialog.addEventListener("close",()=>{revision++;clearTimeout(timer);rpcClient?.close()});
+  clientButton.onclick=()=>open(device,"client");codexButton.onclick=()=>open(device,"codex");dialog.querySelector(".icon-button").onclick=()=>dialog.close();$("maintenance-close").onclick=()=>dialog.close();dialog.addEventListener("close",()=>{if(dialog.open)return;revision++;clearTimeout(timer);rpcClient?.close()});
   window.openDeviceMaintenance=open;
   const original=window.showInstallCommands;
   window.showInstallCommands=function(result){original(result);let target=$("repair-target-client");if(!result.repair){target?.remove();return}if(!target){target=node("p",undefined,"small muted");target.id="repair-target-client";$("enroll-command-note").before(target)}target.textContent=`目标客户端：${result.agent?.name||""} · ID ${result.agent?.id||""}`+(result.agent?.hostname?` · 原电脑 ${result.agent.hostname}`:"");if(result.windows?.includes("--client-id"))$("enroll-command-note").textContent="修复授权 15 分钟有效。命令会核对目标 ID 和本机机器标识；不匹配时，只有在终端输入 BIND 确认后才会强制改绑。原配置自动备份。"};

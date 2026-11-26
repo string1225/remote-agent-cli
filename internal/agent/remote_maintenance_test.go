@@ -174,3 +174,79 @@ func TestRemoteCodexInstallActivatesManagedToolWithoutRestart(t *testing.T) {
 		t.Fatal("restart lost managed Codex selection")
 	}
 }
+
+func TestRemoteCodexReleaseFailureKeepsHTTPResponseAfterRestart(t *testing.T) {
+	const explanation = "该域名被安全策略拦截。\n请查看域名拦截记录后重试。"
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/install/codex-release" {
+			t.Errorf("unexpected request: %s", r.URL.Path)
+		}
+		w.Header().Set("Set-Cookie", "session=fixture-private")
+		http.Error(w, explanation, http.StatusForbidden)
+	}))
+	defer site.Close()
+	config := Config{Path: filepath.Join(t.TempDir(), "config.json"), Server: site.URL, ID: "fixture"}
+	agent := &Agent{Config: config}
+	op, _, err := agent.maintenanceState().start(maintenanceInput{Kind: "codex", RequestID: "release-forbidden"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.runMaintenance(context.Background(), op)
+
+	restarted := &Agent{Config: config}
+	restarted.handleMaintenance(protocol.Request{ID: "status", Type: "maintenance.status"}, func(event protocol.Event) error {
+		if event.Type != "result" {
+			t.Fatalf("unexpected event: %+v", event)
+		}
+		var result struct {
+			Status, Message, FailedStage string
+			HTTPResponse                 struct {
+				StatusCode int
+				URL, Body  string
+			}
+		}
+		raw, err := json.Marshal(event.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Status != "failed" || result.FailedStage != "release" || result.Message != "Codex release metadata returned HTTP 403" ||
+			result.HTTPResponse.StatusCode != http.StatusForbidden || result.HTTPResponse.URL != site.URL+"/install/codex-release" || result.HTTPResponse.Body != explanation {
+			t.Fatalf("missing persisted HTTP failure details: %s", raw)
+		}
+		if bytes.Contains(raw, []byte("fixture-private")) {
+			t.Fatal("response cookie leaked into maintenance state")
+		}
+		return nil
+	})
+}
+
+func TestRemoteCodexDownloadFailureMarksDownloadStage(t *testing.T) {
+	name, err := codexsetup.AssetName(runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/install/codex-release" {
+			_ = json.NewEncoder(w).Encode(codexsetup.Release{Assets: []codexsetup.Asset{{
+				Name: name, Digest: "sha256:" + strings.Repeat("0", 64), URL: "http://" + r.Host + "/downloads/codex/fixture",
+			}}})
+			return
+		}
+		http.Error(w, "upstream unavailable", http.StatusBadGateway)
+	}))
+	defer site.Close()
+	agent := &Agent{Config: Config{Path: filepath.Join(t.TempDir(), "config.json"), Server: site.URL, ID: "fixture"}}
+	m := agent.maintenanceState()
+	op, _, err := m.start(maintenanceInput{Kind: "codex", RequestID: "download-failed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.runMaintenance(context.Background(), op)
+	result, err := m.get(op.ID)
+	if err != nil || result.Status != "failed" || result.FailedStage != "download" || result.HTTPResponse == nil || result.HTTPResponse.StatusCode != http.StatusBadGateway {
+		t.Fatalf("download failure was not recorded at the download step: %+v, %v", result, err)
+	}
+}

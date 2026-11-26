@@ -64,6 +64,8 @@ func InstallWithProgress(ctx context.Context, releaseURL, bin, goos, arch string
 	}
 	progress := &downloadProgress{report: report, total: -1}
 	progress.stage("release")
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", releaseURL, nil)
 	if err != nil {
 		return "", err
@@ -74,8 +76,9 @@ func InstallWithProgress(ctx context.Context, releaseURL, bin, goos, arch string
 	}
 	var release Release
 	if response.StatusCode != 200 {
+		err := newHTTPResponseError("Codex release metadata", req, response, cancel)
 		response.Body.Close()
-		return "", fmt.Errorf("Codex release metadata returned HTTP %d", response.StatusCode)
+		return "", err
 	}
 	err = json.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(&release)
 	response.Body.Close()
@@ -113,7 +116,7 @@ func InstallWithProgress(ctx context.Context, releaseURL, bin, goos, arch string
 	}
 	defer response.Body.Close()
 	if response.StatusCode != 200 {
-		return "", fmt.Errorf("Codex download returned HTTP %d", response.StatusCode)
+		return "", newHTTPResponseError("Codex download", req, response, cancel)
 	}
 	progress.total = response.ContentLength
 	progress.stage("download")
