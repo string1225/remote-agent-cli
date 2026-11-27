@@ -7,7 +7,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
   const browser = await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL || 'msedge'});
   try {
     for (const width of [1440,390]) {
-      const context = await browser.newContext({viewport:{width,height:960},reducedMotion:'reduce',userAgent:width===390?'RemoteAgentAndroid/1.0':undefined});
+      const context = await browser.newContext({viewport:{width,height:960},reducedMotion:'reduce',userAgent:width===390?'RemoteAgentAndroid/1.0 RemoteAgentNative/1':undefined});
       const page = await context.newPage(), errors = [], calls = [];
       const routeInfo = {clientId:'client',projectId:'project',sessionId:'persistent-session-id'};
       let failUpdate = false;
@@ -16,9 +16,10 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
         {id:'notice',title:'构建已经完成',body:'只需确认已读，也可以补充下一条指令。',status:'open',version:1,createdAt:3,...routeInfo},
         {id:'history',title:'历史事项',body:'已处理的事项',status:'completed',version:1,createdAt:2},
         {id:'removed',title:'删除的事项',body:'保留恢复数据',status:'cancelled',version:1,createdAt:1},
+        {id:'callback',title:'应用审批',body:'完成后回调',clientId:'client',callback:true,options:[{label:'批准'}],status:'open',version:1,createdAt:0},
       ];
       page.on('pageerror',error=>errors.push(error.message));
-      await context.addInitScript(()=>{window.setInterval=()=>0;window.open=(...args)=>{window.openedTodoWindow=args;return null;};});
+      await context.addInitScript(()=>{window.setInterval=(callback,delay)=>{if(delay===60000)window.refreshTodos=callback;return 0;};window.open=(...args)=>{window.openedTodoWindow=args;return null;};});
       await context.route('https://todo.test/**',async route=>{
         const url=new URL(route.request().url()), file=url.pathname.slice(1)||'index.html';
         if(file==='api/me')return route.fulfill({json:{id:'owner',username:'测试用户'}});
@@ -33,7 +34,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
           if(command.operation==='update'&&failUpdate){failUpdate=false;return route.fulfill({status:409,json:{error:'模拟保存冲突'}});}
           row.version++;
           if(command.operation==='update'){row.title=command.title;row.body=command.body;}
-          if(command.operation==='complete')row.status='completed';
+          if(command.operation==='complete'){row.status='completed';row.resolution=command.resolution;}
           if(command.operation==='delete')row.status='cancelled';
           if(command.operation==='reopen')row.status='open';
           if(command.operation==='reply'){row.status='completed';row.reply={id:command.requestId,text:command.message,state:'delivered'};}
@@ -45,8 +46,19 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       await page.goto('https://todo.test/');await page.locator('#app').waitFor({state:'visible'});
       if(width===390)await page.locator('#open-devices').click();
       await page.locator('#todos-entry').click();
-      const dialog=page.locator('#todos-dialog'), decision=dialog.locator('[data-todo-id=decision]'), notice=dialog.locator('[data-todo-id=notice]');
+      const dialog=page.locator('#todos-page'), decision=dialog.locator('[data-todo-id=decision]'), notice=dialog.locator('[data-todo-id=notice]'), callback=dialog.locator('[data-todo-id=callback]');
       await decision.waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('view'),'todos');
+      assert.equal(await page.locator('#app').isVisible(),false);
+      assert.deepEqual(await dialog.evaluate(el=>[el.tagName,el.clientWidth,el.clientHeight]),['MAIN',width,960]);
+      rows.find(row=>row.id==='callback').title='最新应用审批';
+      await page.evaluate(()=>window.refreshTodos());
+      await callback.getByRole('heading',{name:'最新应用审批'}).waitFor();
+      await callback.getByRole('radio',{name:'批准'}).check();
+      await callback.getByRole('textbox',{name:'反馈'}).fill('继续操作');
+      await callback.getByRole('button',{name:'完成并提交反馈'}).click();
+      await callback.waitFor({state:'detached'});
+      assert.deepEqual(calls.at(-1).resolution,{option:'批准',feedback:'继续操作'});
       const filters=dialog.getByRole('group',{name:'待办状态'});
       assert.equal(await filters.getByRole('button').count(),3);
       assert.equal(await filters.getByRole('button',{name:'待处理',exact:true}).getAttribute('aria-pressed'),'true');
@@ -110,7 +122,9 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       await filters.getByRole('button',{name:'已删除',exact:true}).click();
       await page.waitForFunction(()=>document.querySelector('.todo-list').getAttribute('aria-busy')==='false');
       await notice.getByRole('textbox',{name:'补充指令'}).fill('继续检查构建产物');
-      await dialog.getByRole('button',{name:'关闭待办',exact:true}).click();
+      if(width===390) assert.equal(await page.evaluate(()=>window.remoteAgentAndroidBack()),true);
+      else await dialog.getByRole('button',{name:'← 工作台',exact:true}).click();
+      await page.locator('#app').waitFor({state:'visible'});
       if(width===390)await page.locator('#open-devices').click();
       await page.locator('#todos-entry').click();await notice.waitFor();
       assert.equal(await notice.getByRole('textbox',{name:'补充指令'}).inputValue(),'继续检查构建产物','reply drafts survive closing the dialog');

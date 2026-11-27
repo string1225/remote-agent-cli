@@ -94,6 +94,14 @@ curl --proxy http://127.0.0.1:17891 https://chatgpt.com/
 
 `remote-agent host show` 查询账号默认主机；用户明确选择后用 `remote-agent host set --client CLIENT_ID` 设置，只能选择本账号客户端。与网页共用待办迁移和 CEO 工作区保护；主机选择是配置变更，查询目录不会自动替用户选择。
 
+### 应用待办与本机回调
+
+- 需要回到当前 Agent 会话：继续使用 MCP `publish_todo`，人的回复会恢复原会话。外部应用用 `remote-agent todo publish --title TITLE --body BODY`；查列表用 `remote-agent todo list --status open`（按 `nextCursor` 传 `--cursor` 翻页），查单项用 `remote-agent todo get --id TODO_ID`。CLI 默认使用本机绑定配置，可传 `--config PATH`；这些命令成功时输出 JSON。
+- 需要处理结果回到本机应用：发布时加 `--callback-file PRIVATE_PATH -- ABSOLUTE_PROGRAM [ARG ...]`；可加 `--options-json '[{"label":"批准","description":"继续处理"}]'`（最多 12 项）。注册文件必须是应用私有、可写目录里的新文件。命令只在本机登记，不能由网站或用户反馈指定。
+- 在同一客户端、相同本机身份下运行 `remote-agent todo watch --callback-file PRIVATE_PATH`，或发布时加 `--watch` 一次启动监听。建议由应用自己的进程管理器运行；Remote Agent 服务不会替应用启动监听。断线或进程退出后可用同一文件恢复；发布应答丢失也用 `watch` 恢复，不新建第二条。
+- 用户在网页或 Android 待办页提交处理结果后，监听器在下一次轮询（每分钟一次）运行已注册程序，工作目录为发布时的目录。程序从标准输入读取一行 UTF-8 JSON，例如 `{"todoId":"…","option":"批准","feedback":"先保存变更"}`；可选字段可能省略。把内容当数据，禁止拼进 shell 命令或 `eval`；需要 shell 时明确指定可信 shell 和固定脚本。
+- 删除未完成项不执行回调。完成后的项不可重开；需要再次决策时发布新项。监听器先写 `<PRIVATE_PATH>.started` 再尝试运行，防止重启或并发重复执行；它不是成功回执。失败或中断不会自动重跑，保留注册文件和标记，先检查业务状态再人工处理。应用回调不唤醒 Agent 会话，也不授予额外权限。
+
 用户可在网页“服务器与 GitHub”或 CLI `servers add --name NAME --host IP --user USER` 隐藏输入密码，客户端自动生成密钥、追加远端公钥并验证 SSH。不要让用户把服务器密码放进聊天、模型提示或命令参数；需要初始化时指引用户使用该表单或本机终端。`servers list/test/remove` 查询、测试或归档连接；列表仅有目标、指纹及 `ssh -F CONFIG ALIAS` 配置路径，不返回私钥。连接属于所选客户端，不跨设备复制私钥。
 
 GitHub 授权缺失或失效时（包括 Windows 后台推送），走 GitHub 官方设备授权：在执行 Git 操作的环境运行 `gh auth login --hostname github.com --git-protocol https --web`。提供 GitHub CLI 返回的设备码，让用户自行到 GitHub 官方页面确认；保持登录进程运行，用 `gh auth status --hostname github.com` 核对授权后再重试原操作。必要时仅为本次 Git 操作指定 `gh auth git-credential`，不要擅自改全局 Git 配置。不要改用 `remote-agent github login` 或 `remote-agent git login`，也不要索要 GitHub 密码或 Token。

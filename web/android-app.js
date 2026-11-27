@@ -83,6 +83,6 @@
     const menu = document.querySelector('.context-menu:not([hidden])');
     if (menu) { document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",bubbles:true})); return true; }
     if (document.querySelector(".drawer-open")) { closeDrawers(); return true; }
-    return false;
+    return window.closeTodosPage?.() || false;
   };
 })();

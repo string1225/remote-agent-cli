@@ -75,10 +75,13 @@ func (s *Server) defaultHost(w http.ResponseWriter, r *http.Request) {
 	}
 	next := store.DefaultHost{AgentID: target.ID, Generation: store.Token()}
 	call := protocol.TodoStorageCall{AccountID: account.UserID, Generation: next.Generation, TodoCommand: protocol.TodoCommand{Operation: "probe"}}
-	if _, err = s.todoCall(r.Context(), next.AgentID, call, check); err != nil {
+	capabilities, err := s.todoCall(r.Context(), next.AgentID, call, check)
+	if err != nil {
 		fail(w, 409, err.Error())
 		return
 	}
+	var supported map[string]bool
+	_ = json.Unmarshal(capabilities, &supported)
 	if before.AgentID != "" {
 		_, e := s.coordinationCall(r.Context(), before.AgentID, protocol.CoordinationCommand{Operation: "host-move-probe", AccountID: account.UserID}, check)
 		if e != nil && !strings.Contains(e.Error(), "尚不支持分层 Agent") {
@@ -114,6 +117,15 @@ func (s *Server) defaultHost(w http.ResponseWriter, r *http.Request) {
 			if json.Unmarshal(raw, &page) != nil {
 				fail(w, 502, "原主机返回无效备份")
 				return
+			}
+			if !supported["callbacks"] {
+				for _, record := range page.Records {
+					var row protocol.Todo
+					if strings.HasPrefix(record.Key, "t/") && json.Unmarshal(record.Value, &row) == nil && row.Callback {
+						fail(w, 409, "新默认主机不支持应用回调待办，请先升级客户端；原清单保留")
+						return
+					}
+				}
 			}
 			call.Operation, call.Records = "import", page.Records
 			if _, e = s.todoCall(r.Context(), next.AgentID, call, check); e != nil {
@@ -219,6 +231,11 @@ func (s *Server) todos(w http.ResponseWriter, r *http.Request) {
 		// Keep the record and delivery receipts for recovery; never send a task.
 		in.Operation = "cancel"
 	case "list", "get", "create", "update", "complete", "cancel", "reopen", "reply":
+	case "callback.create":
+		if sourceID == "" || in.ProjectID != "" || in.SessionID != "" {
+			fail(w, 400, "应用回调待办必须由客户端发布，不能关联会话")
+			return
+		}
 	default:
 		fail(w, 400, "不支持的待办操作")
 		return
@@ -248,11 +265,11 @@ func (s *Server) todos(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, err.Error())
 		return
 	}
-	if in.Operation == "create" {
+	if in.Operation == "create" || in.Operation == "callback.create" {
 		if sourceID != "" {
 			in.ClientID = sourceID
 		}
-		if in.ClientID != "" || in.ProjectID != "" || in.SessionID != "" {
+		if in.ProjectID != "" || in.SessionID != "" || (sourceID == "" && in.ClientID != "") {
 			target, e := s.Store.Agent(in.ClientID)
 			if e != nil || target.UserID != userID || target.Revoked {
 				fail(w, 404, "待办来源客户端不存在")
@@ -271,6 +288,27 @@ func (s *Server) todos(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	call := protocol.TodoStorageCall{AccountID: userID, Generation: host.Generation, TodoCommand: in}
+	if in.Operation == "complete" && in.Resolution != nil && in.Resolution.Option != "" {
+		lookup := call
+		lookup.Operation = "get"
+		current, e := s.todoCall(r.Context(), host.AgentID, lookup, check)
+		var row protocol.Todo
+		if e != nil || json.Unmarshal(current, &row) != nil {
+			fail(w, 409, "无法读取待办选项")
+			return
+		}
+		valid := false
+		for _, option := range row.Options {
+			if option.Label == in.Resolution.Option {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			fail(w, 409, "待办选项已变化，请刷新后重试")
+			return
+		}
+	}
 	raw, err := s.todoCall(r.Context(), host.AgentID, call, check)
 	if err != nil {
 		fail(w, 409, err.Error())
@@ -330,7 +368,7 @@ func (s *Server) todoCall(ctx context.Context, target string, in protocol.TodoSt
 		}
 		in.Options = current.Options
 	}
-	if in.Operation == "create" || in.Operation == "update" {
+	if in.Operation == "create" || in.Operation == "callback.create" || in.Operation == "update" {
 		body, err := encodeTodoOptions(in.Body, in.Options)
 		if err != nil {
 			return nil, err
@@ -356,7 +394,7 @@ func (s *Server) todoCall(ctx context.Context, target string, in protocol.TodoSt
 		return json.Marshal(page)
 	}
 	switch in.Operation {
-	case "get", "create", "update", "complete", "cancel", "reopen", "reply", "ack":
+	case "get", "create", "callback.create", "update", "complete", "cancel", "reopen", "reply", "ack":
 		var row protocol.Todo
 		if err = json.Unmarshal(raw, &row); err != nil {
 			return nil, err

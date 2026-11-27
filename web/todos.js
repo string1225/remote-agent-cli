@@ -1,12 +1,12 @@
 /* Account-wide todos use the site's authenticated relay, independent of the
  * currently selected project. Only the default host stores their contents. */
 (() => {
-  let host = null, account = null, revision = 0, cursors = {}, rows = [], busy = false;
+  let host = null, account = null, revision = 0, cursors = {}, depth = {}, rows = [], busy = false;
   const statuses = new Set(["open"]), statusLabels = {open:"待处理",completed:"已处理",cancelled:"已删除"};
-  const button = node("button", "☑ 待办任务"), dialog = node("dialog", undefined, "todo-dialog"),
+  const button = node("button", "☑ 待办任务"), page = node("main", undefined, "todo-page"),
     heading = node("div", undefined, "todo-dialog-header"), title = node("h2", "待办任务"), count = node("span", "", "todo-count"),
     headerTitle = node("div", undefined, "todo-title"), headerActions = node("div", undefined, "todo-header-actions"),
-    close = node("button", "×", "icon-button"), hostLine = node("button", "请选择默认主机", "todo-host-name"),
+    back = node("button", "← 工作台", "secondary todo-back"), hostLine = node("button", "请选择默认主机", "todo-host-name"),
     hostBar = node("div", undefined, "todo-host"), hostInfo = node("div", undefined, "todo-host-info"),
     toolbar = node("div", undefined, "todo-toolbar"),
     searchBox = node("div", undefined, "todo-search"),
@@ -15,12 +15,12 @@
     list = node("div", undefined, "todo-list"), more = node("button", "加载更多", "text-button");
   button.id = "todos-entry"; button.type = "button";
   document.querySelector(".platform-nav").prepend(button);
-  dialog.id = "todos-dialog"; close.type = "button"; close.setAttribute("aria-label", "关闭待办");
-  headerTitle.append(title, count); headerActions.append(hostBar, createButton, close); heading.append(headerTitle, headerActions); close.onclick = () => dialog.close();
+  page.id = "todos-page"; page.hidden = true; back.type = "button";
+  headerTitle.append(back, title, count); headerActions.append(hostBar, createButton); heading.append(headerTitle, headerActions);
   hostInfo.append(node("span", "默认主机", "todo-host-label"), hostLine); hostBar.append(hostInfo);
   hostLine.type = createButton.type = refreshButton.type = "button";
   refreshButton.append(icon("refresh")); refreshButton.title = "刷新待办"; refreshButton.setAttribute("aria-label", "刷新待办");
-  dialog.setAttribute("aria-label", "账号待办清单");
+  page.setAttribute("aria-label", "账号待办清单");
   for (const [value, label] of Object.entries(statusLabels)) {
     const option = node("button", label); option.type = "button"; option.dataset.status = value;
     option.setAttribute("aria-pressed", String(statuses.has(value)));
@@ -31,7 +31,7 @@
   const searchIcon = node("span", "⌕", "todo-search-icon"); searchIcon.setAttribute("aria-hidden", "true"); searchBox.append(searchIcon, search);
   toolbar.append(searchBox, filter, refreshButton);
   errorLine.setAttribute("role", "alert"); list.setAttribute("aria-label", "待办列表");
-  dialog.append(heading, toolbar, errorLine, list, more); document.body.append(dialog);
+  page.append(heading, toolbar, errorLine, list, more); document.body.append(page);
   more.hidden = true;
   async function readHost() {
     const user = state.user?.id; if (!user) return;
@@ -84,7 +84,7 @@
         if (!select.value) throw Error("请先绑定并连接一台电脑");
         await api("/api/default-host", "PUT", {agentId:select.value});
         if (state.user?.id !== user) return;
-        picker.close(); await readHost(); if (dialog.open) await load(); notice("默认主机已保存，待办清单已就绪");
+         picker.close(); await readHost(); if (!page.hidden) await load(); notice("默认主机已保存，待办清单已就绪");
       } catch (e) { error.textContent = e.message; } finally { save.disabled = false; cancel.disabled = false; }
     };
     picker.showModal();
@@ -119,26 +119,40 @@
     viewer.append(head,frame); document.body.append(viewer);
     viewer.addEventListener("close",()=>viewer.remove(),{once:true}); viewer.showModal();
   }
-  async function load(append = false) {
-    if (!state.user || !dialog.open) return;
+  async function load(append = false, background = false) {
+    if (!state.user || page.hidden) return;
     const stamp = ++revision, user = state.user.id, selected = [...statuses];
-    errorLine.textContent = ""; list.setAttribute("aria-busy", "true"); list.inert = true; count.textContent = "加载中…";
-    refreshButton.classList.add("loading");
+    if (!background) {
+      errorLine.textContent = ""; list.setAttribute("aria-busy", "true"); list.inert = true; count.textContent = "加载中…";
+      refreshButton.classList.add("loading");
+    }
     try {
       const pages = await Promise.all(selected.filter(status => !append || cursors[status]).map(async status => {
-        const cursor = append ? cursors[status] : "";
-        const page = await api(`/api/todos?status=${encodeURIComponent(status)}&search=${encodeURIComponent(search.value)}&cursor=${encodeURIComponent(cursor || "")}`);
-        if (page.nextCursor && page.nextCursor === cursor) throw Error("待办分页没有推进，请刷新后重试");
-        return {status,page};
+        let cursor = append ? cursors[status] : "", loaded = 0;
+        const todos = [], limit = background ? depth[status] || 1 : 1, query = search.value;
+        do {
+          const batch = await api(`/api/todos?status=${encodeURIComponent(status)}&search=${encodeURIComponent(query)}&cursor=${encodeURIComponent(cursor)}`);
+          if (batch.nextCursor && batch.nextCursor === cursor) throw Error("待办分页没有推进，请刷新后重试");
+          todos.push(...batch.todos); cursor = batch.nextCursor || ""; loaded++;
+        } while (cursor && loaded < limit && stamp === revision);
+        return {status,todos,cursor,loaded};
       }));
-      if (stamp !== revision || user !== state.user?.id || !dialog.open) return;
-      if (!append) { rows = []; cursors = {}; }
-      const merged = new Map(rows.map(row => [row.id,row]));
-      for (const {status,page} of pages) { cursors[status] = page.nextCursor || ""; for (const row of page.todos) merged.set(row.id,row); }
-      rows = [...merged.values()].filter(row => statuses.has(row.status)).sort((a,b) => (b.createdAt || 0) - (a.createdAt || 0) || a.id.localeCompare(b.id));
-      list.replaceChildren(...rows.map(renderTodo));
+      if (stamp !== revision || user !== state.user?.id || page.hidden) return;
+      if (background && (busy || list.querySelector(".editing,.todo-response :focus"))) return;
+      errorLine.textContent = "";
+      if (!append) { cursors = {}; depth = {}; }
+      const merged = new Map((append ? rows : []).map(row => [row.id,row]));
+      for (const {status,todos,cursor,loaded} of pages) {
+        cursors[status] = cursor; depth[status] = (depth[status] || 0) + loaded;
+        for (const row of todos) merged.set(row.id,row);
+      }
+      const next = [...merged.values()].filter(row => statuses.has(row.status)).sort((a,b) => (b.createdAt || 0) - (a.createdAt || 0) || a.id.localeCompare(b.id));
+      const unchanged = background && JSON.stringify(next) === JSON.stringify(rows);
+      rows = next;
       more.hidden = !selected.some(status => cursors[status]);
       count.textContent = `${rows.length}${more.hidden ? "" : "+"} 项`;
+      if (unchanged) return;
+      list.replaceChildren(...rows.map(renderTodo));
       if (!rows.length) {
         const empty = node("div", undefined, "todo-empty"), check = node("span", "✓", "todo-empty-icon"); check.setAttribute("aria-hidden", "true");
         const label = !selected.length ? "请选择待办状态" : search.value.trim() ? "没有匹配的待办" : selected.length === 1 ? `暂无${statusLabels[selected[0]]}任务` : "暂无这些状态的待办";
@@ -180,14 +194,16 @@
       session.title = `Session ${row.sessionId}`; route.append(node("span", `${device?.name || row.clientId} / ${project?.name || row.projectId}`), session); card.append(route);
     }
     if (row.reply) card.append(node("p", `上次回复 · ${({pending:"等待送达确认",delivered:"已送入原会话",cancelled:"已停止重试"})[row.reply.state] || row.reply.state}：${row.reply.text}`, "todo-reply"));
+    if (row.callback) card.append(node("p", `回调客户端：${device?.name || row.clientId}`, "todo-route"));
+    if (row.resolution) card.append(node("p", ["已保存处理结果", row.resolution.option, row.resolution.feedback].filter(Boolean).join(" · "), "todo-reply"));
     if (row.reply?.state === "pending") {
       actions.append(action("重试回复", () => mutate({...command("reply"),requestId:row.reply.id,message:row.reply.text}, true)));
-    } else if (row.status === "open" && row.sessionId) footer.append(responseForm(row));
-    if (row.status === "open") {
+    } else if (row.status === "open" && (row.sessionId || row.callback)) footer.append(responseForm(row));
+    if (row.status === "open" && !row.callback) {
       const complete = action("标记完成", () => mutate(command("complete")));
       complete.disabled = row.reply?.state === "pending";
       actions.append(complete);
-    } else actions.append(action(row.status === "cancelled" ? "恢复" : "重新打开", () => mutate(command("reopen"))));
+    } else if (row.status !== "open" && !row.resolution) actions.append(action(row.status === "cancelled" ? "恢复" : "重新打开", () => mutate(command("reopen"))));
     if (row.status !== "cancelled") actions.append(action("删除", () => mutate(command("delete"))));
     footer.append(actions); card.append(footer);
 
@@ -224,7 +240,7 @@
   }
   function responseForm(row) {
     const form = node("form", undefined, "todo-response"), options = node("div", undefined, "todo-options"),
-      text = node("textarea"), send = node("button", "发送回复", "primary"), context = [state.user?.id,row.id],
+      text = node("textarea"), send = node("button", row.callback ? "完成并提交反馈" : "发送回复", "primary"), context = [state.user?.id,row.id],
       draft = WorkspaceCache.read("todo-reply",context), requestId = draft?.id || crypto.randomUUID(), user = state.user?.id;
     let selected = Number.isInteger(draft?.option) ? draft.option : -1;
     const choices = row.options || [];
@@ -239,15 +255,19 @@
     }
     text.rows = 2; text.maxLength = 8000; text.value = draft?.text || "";
     text.placeholder = choices.length ? "补充你的判断，或直接输入其他方案…" : "有后续指令的话，写在这里…";
-    text.setAttribute("aria-label","补充指令"); text.oninput = storeDraft; send.type = "submit";
+    if (row.callback) text.placeholder = "填写反馈（可选）…";
+    text.setAttribute("aria-label", row.callback ? "反馈" : "补充指令"); text.oninput = storeDraft; send.type = "submit";
     form.append(options,text,send);
     form.onsubmit = async event => {
       event.preventDefault();
       const option = choices[selected], extra = text.value.trim();
-      if (!option && !extra) { text.setCustomValidity("请选择一个选项，或填写补充指令"); text.reportValidity(); return; }
+      if (!option && !extra && (!row.callback || choices.length)) { text.setCustomValidity("请选择一个选项，或填写反馈"); text.reportValidity(); return; }
       const message = option ? `${option.label}${option.description ? "："+option.description : ""}${extra ? "\n\n补充："+extra : ""}` : extra;
+      const command = row.callback
+        ? {operation:"complete",id:row.id,version:row.version,resolution:{option:option?.label,feedback:extra}}
+        : {operation:"reply",id:row.id,version:row.version,requestId,message};
       send.disabled = true; storeDraft();
-      try { const result = await mutate({operation:"reply",id:row.id,version:row.version,requestId,message}, true); if (result && state.user?.id === user) WorkspaceCache.remove("todo-reply",context); }
+      try { const result = await mutate(command, true); if (result && state.user?.id === user) WorkspaceCache.remove("todo-reply",context); }
       catch {} finally { send.disabled = false; }
     };
     return form;
@@ -275,11 +295,39 @@
   search.onsearch = () => load();
   let searchTimer; search.oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => load(), 250); };
   more.onclick = () => load(true);
-  button.onclick = async () => { dialog.showModal(); closeDrawers(); await readHost().catch(e => { errorLine.textContent = e.message; }); await load(); };
-  dialog.addEventListener("close", () => { revision++; });
+  function syncPage(signedIn = !!state.user) {
+    const open = signedIn && new URLSearchParams(location.search).get("view") === "todos";
+    const changed = page.hidden === open;
+    page.hidden = !open;
+    document.body.classList.toggle("show-todos", open);
+    if (!changed) return;
+    if (open) { closeDrawers(); back.focus(); load(); }
+    else { revision++; list.inert = false; button.focus(); }
+  }
+  button.onclick = () => {
+    const url = new URL(location.href);
+    url.searchParams.set("view", "todos");
+    history.pushState({todoEntry:true}, "", url);
+    syncPage(); readHost().catch(e => { if (!page.hidden) errorLine.textContent = e.message; });
+  };
+  window.closeTodosPage = () => {
+    if (page.hidden) return false;
+    if (history.state?.todoEntry) { history.back(); return true; }
+    const url = new URL(location.href);
+    url.searchParams.delete("view"); history.replaceState(null, "", url); syncPage();
+    return true;
+  };
+  back.onclick = window.closeTodosPage;
+  window.addEventListener("popstate", () => syncPage());
   const signedIn = window.platformSignedIn, signedOut = window.platformSignedOut;
-  window.platformSignedIn = user => { signedIn?.(user); readHost().catch(() => {}); };
-  window.platformSignedOut = () => { signedOut?.(); host = null; account = null; revision++; list.replaceChildren(); };
-  if (state.user) readHost().catch(() => {});
-  setInterval(() => { if (dialog.open && !document.hidden && !busy && !dialog.querySelector(".editing") && !dialog.querySelector(".todo-response textarea:focus") && !dialog.querySelector(".todo-response input:focus") && !dialog.contains(document.activeElement)) load(); }, 6000);
+  window.platformSignedIn = user => { signedIn?.(user); syncPage(); readHost().catch(() => {}); };
+  window.platformSignedOut = () => {
+    signedOut?.(); syncPage(false); host = null; account = null; rows = []; cursors = {}; depth = {}; revision++; list.replaceChildren();
+    hostLine.textContent = "请选择默认主机"; delete hostLine.dataset.state;
+  };
+  if (state.user) { syncPage(); readHost().catch(() => {}); }
+  setInterval(() => {
+    if (page.hidden || document.hidden || busy || list.inert) return;
+    readHost().catch(() => {}); load(false, true);
+  }, 60000);
 })();

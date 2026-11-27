@@ -36,7 +36,7 @@ func (h historyStore) todos(in protocol.TodoStorageCall) (out any, err error) {
 			return e
 		}
 		if in.Operation == "probe" {
-			out = map[string]bool{"ready": true}
+			out = map[string]bool{"ready": true, "callbacks": true}
 			return nil
 		}
 		if in.Operation == "freeze" || in.Operation == "unfreeze" {
@@ -157,7 +157,12 @@ func (h historyStore) todos(in protocol.TodoStorageCall) (out any, err error) {
 		if len(in.ID) > 100 || len(in.RequestID) > 160 {
 			return errors.New("无效待办 ID")
 		}
-		if in.Operation == "create" {
+		callback := in.Operation == "callback.create"
+		creating := in.Operation == "create" || callback
+		if creating {
+			if callback && (in.ClientID == "" || in.ProjectID != "" || in.SessionID != "") {
+				return errors.New("应用回调待办需要来源客户端，不能关联会话")
+			}
 			if in.RequestID == "" || strings.TrimSpace(in.Title) == "" || !todoText(in.Title, 480) || !todoText(in.Body, 8000) {
 				return errors.New("待办标题必填且最多 160 个汉字，正文最多 8000 字节")
 			}
@@ -171,9 +176,9 @@ func (h historyStore) todos(in protocol.TodoStorageCall) (out any, err error) {
 				return e
 			}
 		}
-		if in.Operation == "create" {
+		if creating {
 			if raw != nil {
-				if row.ClientID != in.ClientID || row.ProjectID != in.ProjectID || row.SessionID != in.SessionID {
+				if row.ClientID != in.ClientID || row.ProjectID != in.ProjectID || row.SessionID != in.SessionID || row.Callback != callback {
 					return errors.New("待办请求 ID 已被占用")
 				}
 				out = row
@@ -181,6 +186,7 @@ func (h historyStore) todos(in protocol.TodoStorageCall) (out any, err error) {
 			}
 			now := time.Now().UnixMilli()
 			row = protocol.Todo{ID: in.ID, Title: strings.TrimSpace(in.Title), Body: in.Body, Status: "open", ClientID: in.ClientID, ProjectID: in.ProjectID, SessionID: in.SessionID, Version: 1, CreatedAt: now, UpdatedAt: now}
+			row.Callback = callback
 		} else {
 			if raw == nil {
 				return errors.New("待办不存在")
@@ -229,6 +235,20 @@ func (h historyStore) todos(in protocol.TodoStorageCall) (out any, err error) {
 				}
 				row.Title, row.Body = strings.TrimSpace(in.Title), in.Body
 			case "complete":
+				if row.Callback {
+					if row.Status != "open" || row.Resolution != nil {
+						return errors.New("应用回调待办只能完成一次")
+					}
+					row.Resolution = in.Resolution
+					if row.Resolution == nil {
+						row.Resolution = &protocol.TodoResolution{}
+					}
+					if !todoText(row.Resolution.Option, 240) || !todoText(row.Resolution.Feedback, 8000) {
+						return errors.New("选项或反馈超出长度限制")
+					}
+				} else if in.Resolution != nil {
+					return errors.New("此待办不支持应用回调反馈")
+				}
 				row.Status = "completed"
 			case "cancel":
 				row.Status = "cancelled"
@@ -236,6 +256,9 @@ func (h historyStore) todos(in protocol.TodoStorageCall) (out any, err error) {
 					row.Reply.State = "cancelled"
 				}
 			case "reopen":
+				if row.Resolution != nil {
+					return errors.New("已完成的应用回调待办不能重新打开，请发布新待办")
+				}
 				row.Status = "open"
 			case "reply":
 				if row.Status != "open" || row.ClientID == "" || row.ProjectID == "" || row.SessionID == "" {

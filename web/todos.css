@@ -1,11 +1,13 @@
-.todo-dialog { width:min(900px,calc(100vw - 32px)); max-width:none; max-height:86dvh; padding:0; overflow:hidden; }
-.todo-dialog[open] { display:flex; flex-direction:column; }
+.show-todos #app,.show-todos #sayso-root { display:none; }
+.todo-page { width:100%; height:100dvh; overflow:auto; background:var(--bg); }
+.todo-page:not([hidden]) { display:flex; flex-direction:column; }
+.todo-page > * { width:min(100%,1100px); margin-inline:auto; }
 .todo-dialog-header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:22px 24px 18px; border-bottom:1px solid var(--line); }
 .todo-title,.todo-header-actions { display:flex; align-items:center; gap:10px; min-width:0; }
 .todo-title h2 { margin:0; font-size:20px; font-weight:650; letter-spacing:-.4px; white-space:nowrap; }
 .todo-count { color:var(--muted); background:#f0f3f8; border-radius:6px; padding:3px 7px; font-size:11px; white-space:nowrap; }
 .todo-dialog-header .primary { min-height:36px; padding:8px 13px; font-size:12px; }
-.todo-dialog-header .icon-button { display:grid; place-items:center; width:32px; height:32px; padding:0; flex-shrink:0; font-size:20px; }
+.todo-back { min-height:36px; white-space:nowrap; }
 .todo-host { display:grid; justify-items:end; gap:3px; min-width:0; margin-right:6px; }
 .todo-host-info { display:flex; align-items:center; justify-content:flex-end; gap:6px; min-width:0; max-width:260px; }
 .todo-host-label { color:var(--muted); font-size:10px; white-space:nowrap; }
@@ -27,11 +29,11 @@
 .todo-toolbar .todo-refresh { display:grid; place-items:center; padding:0; }
 .todo-refresh svg,.todo-icon svg { width:18px; height:18px; flex-shrink:0; }
 .todo-refresh.loading svg { animation:spin 1s linear infinite; }
-.todo-dialog>.todo-error { margin:0 24px 12px; padding:10px 12px; border:1px solid #f0cbd0; border-radius:8px; background:#fff7f7; }
+.todo-page>.todo-error { width:min(calc(100% - 32px),1052px); margin:0 auto 12px; padding:10px 12px; border:1px solid #f0cbd0; border-radius:8px; background:#fff7f7; }
 .todo-error { margin:0; color:#b13d47; font-size:12px; line-height:1.6; white-space:pre-wrap; }
 .todo-error:empty { display:none; }
-.todo-list { display:grid; gap:10px; padding:0 24px 24px; overflow:auto; min-height:0; overscroll-behavior:contain; }
-.todo-dialog>button.text-button { flex-shrink:0; margin:0 24px 12px; }
+.todo-list { display:grid; gap:10px; padding:0 24px 24px; }
+.todo-page>button.text-button { width:auto; margin:0 auto 12px; }
 .todo-empty { display:grid; justify-items:center; gap:8px; padding:30px 16px; border:1px dashed #dce3ee; border-radius:12px; background:#fbfcfe; text-align:center; }
 .todo-empty-icon { display:grid; place-items:center; width:32px; height:32px; margin-bottom:2px; border:1px solid #dce5f4; border-radius:9px; color:#7392cc; background:#f0f5ff; font-size:18px; }
 .todo-empty h3 { margin:0; color:#46566e; font-size:14px; font-weight:600; }
@@ -83,7 +85,7 @@
 .todo-actions .todo-action-primary { color:#315ee9; border-color:#dbe5ff; background:#f0f5ff; }
 .todo-reply { margin:0; padding:9px 11px; border-left:2px solid #c3d3f2; border-radius:0 7px 7px 0; background:#f6f8fc; color:#5a6b85; font-size:12px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
 .todo-card>form { display:grid; gap:10px; margin:0; }
-.todo-dialog textarea,.todo-editor textarea { width:100%; min-height:100px; resize:vertical; }
+.todo-page textarea,.todo-editor textarea { width:100%; min-height:100px; resize:vertical; }
 .todo-host-dialog,.todo-editor { width:min(560px,calc(100vw - 32px)); max-width:none; padding:24px; max-height:88dvh; overflow:auto; }
 .todo-editor form,.todo-host-dialog form { display:grid; gap:16px; margin:0; }
 .todo-editor h2,.todo-host-dialog h2 { margin:0 0 2px; font-size:19px; }
@@ -99,11 +101,9 @@ html.android-app #new-agent,html.android-app #empty-add { display:none; }
 html.android-app .tree-empty p { font-size:0; }
 html.android-app .tree-empty p::after { content:"请在电脑上绑定客户端，再在这里选择项目。"; font-size:13px; }
 @media (max-width:600px) {
-  .todo-dialog { width:calc(100vw - 20px); max-height:92dvh; border-radius:14px; }
-  .todo-dialog-header { position:relative; flex-wrap:wrap; gap:8px; padding:16px; }
-  .todo-title { min-height:32px; padding-right:36px; }
+  .todo-dialog-header { flex-wrap:wrap; gap:8px; padding:16px; }
+  .todo-title { min-height:32px; }
   .todo-header-actions { flex:1 1 100%; justify-content:flex-end; }
-  .todo-dialog-header .icon-button { position:absolute; top:16px; right:16px; }
   .todo-title,.todo-header-actions { gap:7px; }
   .todo-title h2 { font-size:18px; }
   .todo-count { font-size:10px; padding:3px 5px; }
@@ -114,7 +114,6 @@ html.android-app .tree-empty p::after { content:"请在电脑上绑定客户端�
   .todo-search { grid-column:1 / -1; }
   .todo-status-filters button { flex:1; padding-inline:9px; }
   .todo-list { padding:0 16px 16px; }
-  .todo-dialog>.todo-error { margin-inline:16px; }
   .todo-card { padding:13px; gap:9px; }
   .todo-heading { gap:8px; }
   .todo-heading h3 { font-size:14px; }
