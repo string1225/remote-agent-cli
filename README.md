@@ -18,6 +18,12 @@
 
 所有代码直接提交并推送到 `main`，不新建分支。旧 `codex/unified-codex-platform` 分支的代码已汇入主线；协作规范见 [AGENTS.md](AGENTS.md)。
 
+## Agent 对接指南
+
+在装有客户端的电脑上运行 `remote-agent guideline`（或 `remote-agent skill show`），即可从当前二进制输出完整 Markdown 指南。不需要联网、绑定设备或安装 Codex。可复制输出分享给其他人；在 Bash 使用 `remote-agent guideline > remote-agent-guideline.md`，在 Windows PowerShell 也可用 `cmd /c "remote-agent guideline > remote-agent-guideline.md"` 保留 UTF-8 字节。
+
+要让同一用户下支持用户级 skills 的 Agent 自动发现指南，运行 `remote-agent skill install`，并用 `remote-agent skill status` 检查。安装位置是 `~/.agents/skills/remote-agent/SKILL.md`。未安装客户端时可直接阅读仓库中的 [原始指南](internal/codexsetup/skills/remote-agent/SKILL.md)。
+
 ## 已实现
 
 - 本机 Web 代理默认关闭；`remote-agent web-proxy on/off/status` 管理，Windows 在监听及中转检查通过后联动系统代理，并在关闭时恢复原设置。GitHub、ChatGPT、OpenAI、Google 及其子域经 139，其他 HTTP/HTTPS 直接放行；139 Fake-IP DNS 使用可信 HTTPS 解析回退。Codex 安装/更新/setup 自动安装 `remote-agent` skill，见 [代理与技能说明](docs/web-proxy.md)。

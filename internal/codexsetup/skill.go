@@ -13,6 +13,10 @@ import (
 //go:embed skills/remote-agent/SKILL.md
 var remoteAgentSkill []byte
 
+func RemoteAgentGuideline() string {
+	return string(remoteAgentSkill)
+}
+
 // InstallRemoteAgentSkill installs instructions only, without any machine
 // identity or credentials. The caller supplies the intended Codex home so tests
 // and service/user setup never implicitly write another profile's configuration.

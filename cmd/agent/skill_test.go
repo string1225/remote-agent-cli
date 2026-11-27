@@ -5,10 +5,31 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/string1225/remote-agent-cli/internal/codexsetup"
 )
+
+func TestSkillShowPrintsEmbeddedGuidelineWithoutProfile(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	t.Setenv("HOME", missing)
+	t.Setenv("USERPROFILE", missing)
+	t.Setenv("CODEX_HOME", missing)
+	var output bytes.Buffer
+	if err := runSkill([]string{"show"}, &output); err != nil {
+		t.Fatal(err)
+	}
+	if output.String() != codexsetup.RemoteAgentGuideline() || !strings.Contains(output.String(), "remote-agent todo watch") {
+		t.Fatal("skill show did not return the bundled integration guide")
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatal("reading the guide modified the profile")
+	}
+	if err := runSkill([]string{"show", "unexpected"}, &output); err == nil {
+		t.Fatal("skill show accepted an unexpected argument")
+	}
+}
 
 func TestSkillCLIWorksWithoutBindingAndOnlyUsesExplicitHome(t *testing.T) {
 	root := t.TempDir()

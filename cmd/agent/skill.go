@@ -44,8 +44,19 @@ func runSkill(args []string, out io.Writer) error {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		action, args = args[0], args[1:]
 	}
+	if action == "show" {
+		if len(args) != 0 {
+			if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+				_, err := io.WriteString(out, "remote-agent guideline | remote-agent skill show\nPrints this client's embedded integration guide as UTF-8 Markdown.\n")
+				return err
+			}
+			return errors.New("guideline does not accept arguments")
+		}
+		_, err := io.WriteString(out, codexsetup.RemoteAgentGuideline())
+		return err
+	}
 	if action != "install" && action != "update" && action != "status" {
-		return errors.New("use skill install/update/status [--home PATH] [--codex-home PATH]")
+		return errors.New("use skill show | skill install/update/status [--home PATH] [--codex-home PATH]")
 	}
 	flags := newCLIFlagSet("skill " + action)
 	home := flags.String("home", "", "owning user's home, default current user")

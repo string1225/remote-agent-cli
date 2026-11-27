@@ -9,6 +9,8 @@ Remote Agent 是本机常驻客户端，属于一个平台账号，管理多个�
 
 ## 本机其他 Agent 的接入
 
+运行 `remote-agent guideline`（同 `remote-agent skill show`）可直接读取当前二进制内嵌的完整接入指南，无需联网、绑定、安装 Codex 或先安装 skill。复制输出即可分享，无需分享任何配置或凭据；具体子命令的参数还可用 `remote-agent <command> --help` 核对。
+
 同一用户下能运行 CLI 或 MCP 的 agent 可以复用此客户端能力，不需要读取或复制设备凭据、模型 Token、机器人 AK/SK。临时文件上传可直接运行 `remote-agent files upload --path FILE`；IM 主动推送使用 `remote-agent mcp`，由 `list_im_sessions` 查询收件人名称和真实目标，再调用 `notify_im_session`。上传也提供 MCP 的 `upload_file`；安装技能不等于替其他 agent 永久注册了 MCP。
 
 `list_im_sessions` 默认列出当前客户端全部项目中，当前机器人已收到消息的活动 IM 私聊/群聊；可传 clientId、projectId、search、cursor，按 nextCursor 分页，同账号其他客户端分别查询。结果含项目名、渠道/机器人名、chatType、peerName、nameKnown 和 sessionId；peerName 才是已知的私聊姓名或群名，channelName 是机器人/渠道名。仅列出名称和路由元数据，不读取聊天正文，也不是 IM 通讯录；未与机器人交互的联系人不在列表中。

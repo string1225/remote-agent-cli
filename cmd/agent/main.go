@@ -52,6 +52,7 @@ func run() error {
 		fmt.Println("GitHub 设备授权：" + gitauth.DeviceLoginCommand)
 		fmt.Println("web-proxy on/off/status/run [--config PATH] [--listen 127.0.0.1:17891]：GitHub/ChatGPT/OpenAI/Google 经 139，其他请求直连；Windows on/off 联动系统代理（默认关闭）。")
 		fmt.Println("files upload --path FILE [--config PATH]：上传文件并返回公开下载链接，最多 100 MiB，下次北京时间凌晨 4 点失效。")
+		fmt.Println("guideline（skill show）：输出本版本内嵌的 Agent 对接指南；不需要绑定或联网。")
 		fmt.Println("skill install/update/status：安装或检查用户级 ~/.agents/skills/remote-agent，随客户端激活版本同步。")
 		fmt.Println("ssh configure --alias NAME --host HOST --user USER --identity PATH --known-hosts PATH：为 Windows 后台服务导入指定 SSH 连接，保留原文件。")
 		fmt.Println("todo publish/list/get/watch：发布、查询待办，或在发布客户端等待完成人工反馈并执行本地回调。")
@@ -64,6 +65,9 @@ func run() error {
 	}
 	if os.Args[1] == "skill" {
 		return runSkill(os.Args[2:], os.Stdout)
+	}
+	if os.Args[1] == "guideline" {
+		return runSkill(append([]string{"show"}, os.Args[2:]...), os.Stdout)
 	}
 	if os.Args[1] == "todo" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
