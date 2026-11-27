@@ -36,14 +36,14 @@ func (r Request) Validate() error {
 	case "login":
 	case "status":
 		if r.Username != "" || r.Force {
-			return errors.New("git status does not accept an account or --force")
+			return errors.New("listing GitHub accounts does not accept an account or force")
 		}
 	case "logout":
 		if r.Username == "" || r.Force {
-			return errors.New("git logout requires --username; use git status to list accounts")
+			return errors.New("removing a GitHub account requires its username")
 		}
 	default:
-		return errors.New("use git login/status/logout")
+		return errors.New("unsupported GitHub credential operation")
 	}
 	if len(r.Body) != 0 {
 		return errors.New("unexpected authorization body")
@@ -71,7 +71,7 @@ func findGCM(ctx context.Context) (string, error) {
 	}
 	git, err := exec.LookPath("git")
 	if err != nil {
-		return "", errors.New("install Git for Windows with Git Credential Manager, then retry remote-agent git login")
+		return "", errors.New("Git Credential Manager is required for the existing service credential store")
 	}
 	out, err := newCommand(ctx, git, "--exec-path").Output()
 	if err == nil {
@@ -82,7 +82,7 @@ func findGCM(ctx context.Context) (string, error) {
 			}
 		}
 	}
-	return "", errors.New("install Git for Windows with Git Credential Manager, then retry remote-agent git login")
+	return "", errors.New("Git Credential Manager is required for the existing service credential store")
 }
 
 func (m Manager) Run(ctx context.Context, request Request, output io.Writer) error {

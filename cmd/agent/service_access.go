@@ -18,7 +18,7 @@ func accessHelp(w io.Writer) {
 目录默认只授权目录本身；--recursive 包括现有内容及以后继承权限的内容。
 --git-trust 只信任指定仓库根目录，作用于升级后的后台任务，不修改用户 Git 配置。
 restore 撤销本次授权并恢复备份；--force 允许覆盖之后的 ACL 修改，应先核对备份。
-ACL、Git 仓库信任与 GitHub 登录互相独立；凭据仍用 git login / github login。
+ACL、Git 仓库信任与 GitHub 登录互相独立；GitHub 授权使用官方 GitHub CLI 设备码。
 Windows 授权不能解密其他身份的 DPAPI 凭据，也不能提供 Session 0 桌面交互。`)
 }
 

@@ -122,7 +122,7 @@ func (s *Server) Serve(parent context.Context, conn net.Conn) {
 		switch request.Action {
 		case "status":
 			if w.total == 0 {
-				_, err = w.Write([]byte("No GitHub account is authorized for the Windows service. Run remote-agent git login.\n"))
+				_, err = w.Write([]byte("No GitHub account is authorized in the Windows service credential store.\n"))
 			}
 		case "login":
 			_, err = w.Write([]byte("GitHub authorization saved for Windows service tasks.\n"))
@@ -157,7 +157,7 @@ func Exchange(ctx context.Context, conn net.Conn, request Request, output io.Wri
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return errors.New("Git authorization connection ended; retry remote-agent git status")
+			return errors.New("Git authorization connection ended; check the service credential operation")
 		}
 		if event.Message != "" {
 			if _, err := io.WriteString(output, event.Message); err != nil {

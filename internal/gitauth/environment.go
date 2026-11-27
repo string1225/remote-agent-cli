@@ -2,11 +2,14 @@
 package gitauth
 
 import (
+	"os/exec"
 	"runtime"
 	"strings"
 
 	"github.com/string1225/remote-agent-cli/internal/serviceaccess"
 )
+
+const DeviceLoginCommand = "gh auth login --hostname github.com --git-protocol https --web"
 
 // Environment never contains a credential. Git's own -c environment format
 // survives provider filtering of *_KEY_* variables, unlike GIT_CONFIG_COUNT.
@@ -30,7 +33,7 @@ func Environment(base []string, store string, interactive bool) []string {
 		// Git executes askpass through its bundled shell. A fixed failing command
 		// replaces desktop GUI helpers and provides an actionable service error.
 		// The trailing ':' consumes Git's prompt argument without printing it.
-		values["GIT_ASKPASS"] = "echo 'Background Git authentication is required. For GitHub, run remote-agent git login in the device owner terminal.' >&2; exit 1; :"
+		values["GIT_ASKPASS"] = "echo 'Background Git authentication is required. For GitHub, run " + DeviceLoginCommand + " in the Git execution environment.' >&2; exit 1; :"
 	}
 	var parameters string
 	env := make([]string, 0, len(base)+5)
@@ -53,7 +56,11 @@ func Environment(base []string, store string, interactive bool) []string {
 			env = append(env, entry)
 		}
 	}
-	for _, pair := range []string{"credential.https://github.com.helper=", "credential.https://github.com.helper=manager", "core.askPass="} {
+	helpers := []string{"credential.https://github.com.helper="}
+	if _, err := exec.LookPath("gh"); err == nil {
+		helpers = append(helpers, "credential.https://github.com.helper=!gh auth git-credential")
+	}
+	for _, pair := range append(helpers, "credential.https://github.com.helper=manager", "core.askPass=") {
 		parameters += " '" + pair + "'"
 	}
 	parameters += serviceaccess.IncludeParameter()

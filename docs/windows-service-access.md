@@ -6,7 +6,7 @@
 | --- | --- |
 | 文件/目录 `Access is denied` | NTFS ACL：`access grant --permission read` 或 `modify` |
 | Git `detected dubious ownership` | 仓库信任：明确仓库路径的 `--git-trust` |
-| GitHub 认证失败或需要私库/push 权限 | 现有 `remote-agent git login` / `remote-agent github login`；先用对应的 `status` / `accounts` 检查已有登录 |
+| GitHub 认证失败或需要私库/push 权限 | 在执行 Git 的环境使用 [GitHub CLI 设备授权](connection-management.md#github-设备授权) |
 | 桌面用户的 DPAPI 凭据无法解密，或需要交互桌面 | ACL/UAC 无法解决；需要目标后台身份自己的登录或支持后台运行的工具 |
 
 Windows 的管理员同意不等于提供用户密码，也不会把桌面登录、Windows Hello、桌面 ssh-agent 或交互窗口交给 Session 0 服务。已经有效的后台 GitHub 登录可以继续使用，不必因目录授权而重新登录。详见 [服务凭据说明](service-credentials.md) 与 [GitHub/服务器连接管理](connection-management.md)。

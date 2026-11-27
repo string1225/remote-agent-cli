@@ -151,6 +151,22 @@ func TestManagedEnvironmentKeepsRealGitConfiguration(t *testing.T) {
 	}
 }
 
+func TestManagedEnvironmentPrefersGitHubCLIWhenAvailable(t *testing.T) {
+	root := t.TempDir()
+	name := "gh"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(root, name), nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root)
+	env := strings.Join(Environment(nil, filepath.Join(root, "store"), false), "\n")
+	if !strings.Contains(env, "'credential.https://github.com.helper=' 'credential.https://github.com.helper=!gh auth git-credential' 'credential.https://github.com.helper=manager'") {
+		t.Fatal("GitHub CLI should take precedence without removing existing service credentials")
+	}
+}
+
 func TestManagedEnvironmentDisablesConfiguredAskpass(t *testing.T) {
 	git, err := exec.LookPath("git")
 	if err != nil {
@@ -177,7 +193,7 @@ func TestManagedEnvironmentDisablesConfiguredAskpass(t *testing.T) {
 	if err == nil {
 		t.Fatal("Git invoked an interactive askpass helper")
 	}
-	if !strings.Contains(string(out), "remote-agent git login") {
+	if !strings.Contains(string(out), DeviceLoginCommand) {
 		t.Fatalf("missing task authorization guidance: %s (%v)", out, err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {

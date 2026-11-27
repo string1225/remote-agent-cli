@@ -72,7 +72,7 @@ func (a *Agent) startGitAuth(ctx context.Context) func() {
 			return func() {}
 		}
 	}
-	log.Print("service Git authorization ready; use remote-agent git login in the device owner's terminal")
+	log.Print("service credential management ready")
 	return func() { stop(); restore() }
 }
 
@@ -82,7 +82,7 @@ func GitAuthorization(ctx context.Context, config string, request gitauth.Reques
 	}
 	p, err := ReadServiceProfile(serviceProfilePath())
 	if err != nil {
-		return errors.New("configure and start the Windows client first, then run remote-agent git login")
+		return errors.New("configure and start the Windows client first")
 	}
 	if !strings.EqualFold(filepath.Clean(p.Config), filepath.Clean(config)) {
 		return errors.New("Git authorization config does not match the installed Windows service")
@@ -101,7 +101,7 @@ func GitAuthorization(ctx context.Context, config string, request gitauth.Reques
 	}
 	status, err := service.Query()
 	if err != nil || status.State != svc.Running || status.ProcessId == 0 || sc.SidType != windows.SERVICE_SID_TYPE_UNRESTRICTED {
-		return errors.New("service Git authorization is unavailable; start or update RemoteAgent, then retry remote-agent git login")
+		return errors.New("service credential management is unavailable; start or update RemoteAgent")
 	}
 	return gitauth.Call(ctx, gitauth.PipeName(p.Config), status.ProcessId, request, output)
 }

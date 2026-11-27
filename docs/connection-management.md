@@ -23,18 +23,18 @@ remote-agent servers remove --name deploy-139
 
 ## GitHub 设备授权
 
+后台 Git 缺少授权时，在实际执行 Git 的环境和身份下使用官方 GitHub CLI：
+
 ```powershell
-remote-agent github login
-remote-agent github login --username string1225 --wait
-remote-agent github status
-remote-agent github accounts
-remote-agent github cancel
-remote-agent github logout --username string1225
+gh auth login --hostname github.com --git-protocol https --web
+gh auth status --hostname github.com
 ```
 
-`git login/status/logout` 仍作为兼容入口。用户名可以留空，邮箱用于 GitHub 网页登录；`--username` 仅接受 GitHub 用户名。网页或 CLI 发起后，常驻客户端调用 Git Credential Manager 的设备授权，返回官方授权网址、设备码和状态。用户在 GitHub 官方页面确认，客户端继续轮询并检查账号确已保存；网页和 CLI 不接收 GitHub 密码或 Token。
+保持 CLI 正在运行，由用户在 `https://github.com/login/device` 输入显示的设备码并确认。CLI 保存授权后才能重试 Git 操作。直连失败时可使用 `remote-agent web-proxy run`，仅对本次 `gh` 和 Git 进程设置代理。不读取、转发或要求用户提供 GitHub 密码或 Token。
 
-关闭网页或终端不会取消已启动的授权；重新打开页面或运行 `github status` 查看同一操作。每个客户端同时只允许一个设备授权；再次发起复用进行中的授权。可明确取消，过期或失败后重新发起。客户端重启会将未完成操作标记中断，保留原账号。状态文件只包含授权码、到期时间、状态及账号名，完成后清除设备码，不保存 GCM 原始输出。
+网页固有的服务凭据管理仍使用 Git Credential Manager；它和官方 CLI 的登录状态独立。
+
+关闭网页不会取消既有网页凭据操作；重新打开页面可查看同一操作。每个客户端同时只允许一个网页凭据操作；再次发起会复用进行中的操作。可明确取消，过期或失败后重新发起。客户端重启会将未完成操作标记中断，保留原账号。状态文件只包含授权码、到期时间、状态及账号名，完成后清除设备码，不保存 GCM 原始输出。
 
 Windows Token 存在原有 `git-auth` DPAPI 存储，后台 Git 自动使用该存储。macOS/Linux 使用当前运行用户已配置的 GCM 系统凭据存储；需安装 Git Credential Manager 并配置可用的系统存储/credential helper。GitHub 已不接受账号密码用于 Git HTTPS 推送。启用客户端 Web 代理时，授权使用经健康核验的当前代理地址；不开启时沿用正常网络配置。
 

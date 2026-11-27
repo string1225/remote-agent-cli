@@ -167,7 +167,7 @@ func Call(ctx context.Context, name string, servicePID uint32, request Request, 
 	conn, err := winio.DialPipeAccessImpLevel(connectCtx, name, windows.GENERIC_READ|windows.GENERIC_WRITE, winio.PipeImpLevelIdentification)
 	cancel()
 	if err != nil {
-		return errors.New("service Git authorization is unavailable; start or update RemoteAgent, then retry remote-agent git login")
+		return errors.New("service credential management is unavailable; start or update RemoteAgent")
 	}
 	defer conn.Close()
 	if err := serviceWorker(conn, servicePID); err != nil {

@@ -104,7 +104,7 @@ curl --proxy http://127.0.0.1:17891 https://chatgpt.com/
 
 用户可在网页“服务器与 GitHub”或 CLI `servers add --name NAME --host IP --user USER` 隐藏输入密码，客户端自动生成密钥、追加远端公钥并验证 SSH。不要让用户把服务器密码放进聊天、模型提示或命令参数；需要初始化时指引用户使用该表单或本机终端。`servers list/test/remove` 查询、测试或归档连接；列表仅有目标、指纹及 `ssh -F CONFIG ALIAS` 配置路径，不返回私钥。连接属于所选客户端，不跨设备复制私钥。
 
-GitHub 授权缺失或失效时（包括 Windows 后台推送），走 GitHub 官方设备授权：在执行 Git 操作的环境运行 `gh auth login --hostname github.com --git-protocol https --web`。提供 GitHub CLI 返回的设备码，让用户自行到 GitHub 官方页面确认；保持登录进程运行，用 `gh auth status --hostname github.com` 核对授权后再重试原操作。必要时仅为本次 Git 操作指定 `gh auth git-credential`，不要擅自改全局 Git 配置。不要改用 `remote-agent github login` 或 `remote-agent git login`，也不要索要 GitHub 密码或 Token。
+GitHub 授权缺失或失效时，在执行 Git 操作的同一环境和身份运行 `gh auth login --hostname github.com --git-protocol https --web`。只发 GitHub CLI 返回的用户设备码和官方页面 `https://github.com/login/device`，让用户自行确认；保持登录进程运行，用 `gh auth status --hostname github.com` 确认本机授权已保存，再重试原操作。若进程先退出且未保存，重新申请设备码。直连失败时，可启动临时前台 `remote-agent web-proxy run`，仅为本次 `gh` 和 Git 进程指定代理，不改系统或全局 Git 配置。需要时仅为本次 Git 操作指定 `gh auth git-credential`。不要索要 GitHub 密码或 Token。
 
 Windows 后台 SSH 用 `remote-agent ssh configure --alias NAME --host HOST --user USER --identity PATH --known-hosts PATH [--port 22]`：用户在桌面终端选择无口令私钥及已核对的 known_hosts，UAC 后导入服务专用副本，原文件保留；后台使用命令返回的显式 `ssh -F CONFIG ALIAS`。不要自行导入其他密钥、改信任记录或更换服务账号；真实连接与授权需对应环境验证。
 

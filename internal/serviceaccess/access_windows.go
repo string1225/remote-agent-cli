@@ -524,7 +524,7 @@ func (m *manager) grant(o Options, w io.Writer) error {
 	if err = m.publish(append(records, b)); err != nil {
 		return rollback(err)
 	}
-	_, err = fmt.Fprintf(w, "已仅向 RemoteAgent 服务 SID %s 授予 %s：%s\nGit 仓库信任=%t；GitHub 登录继续使用 git login / github login。\n", m.sid, o.Permission, b.Path, o.GitTrust)
+	_, err = fmt.Fprintf(w, "已仅向 RemoteAgent 服务 SID %s 授予 %s：%s\nGit 仓库信任=%t；GitHub 授权使用官方 GitHub CLI 设备码。\n", m.sid, o.Permission, b.Path, o.GitTrust)
 	return err
 }
 

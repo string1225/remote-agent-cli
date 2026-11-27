@@ -79,12 +79,3 @@ func CredentialCall(ctx context.Context, config string, r access.Request) (json.
 	}
 	return output.Bytes(), nil
 }
-func ManagedGitAuthorization(ctx context.Context, config string, r gitauth.Request, out io.Writer) error {
-	action := map[string]string{"login": "github.start", "status": "github.accounts", "logout": "github.logout"}[r.Action]
-	raw, err := CredentialCall(ctx, config, access.Request{Action: action, Username: r.Username, Force: r.Force})
-	if err != nil {
-		return err
-	}
-	_, err = out.Write(append(raw, '\n'))
-	return err
-}

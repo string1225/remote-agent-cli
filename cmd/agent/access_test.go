@@ -32,18 +32,3 @@ func TestServersCLIPasswordNeverAppearsInArgumentsOrOutput(t *testing.T) {
 		}
 	}
 }
-func TestGitHubCLIPrintsDeviceCodeAndReturnsWithoutOwningGrant(t *testing.T) {
-	var output bytes.Buffer
-	call := func(_ context.Context, _ string, r access.Request) (json.RawMessage, error) {
-		if r.Action != "github.start" {
-			t.Fatal(r.Action)
-		}
-		return json.RawMessage(`{"status":"waiting","url":"https://github.com/login/device","code":"A1B2-C3D4","message":"waiting"}`), nil
-	}
-	if err := runGitHub(context.Background(), []string{"login"}, &output, call); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(output.String(), "A1B2-C3D4") || !strings.Contains(output.String(), "https://github.com/login/device") {
-		t.Fatal("missing user instructions")
-	}
-}

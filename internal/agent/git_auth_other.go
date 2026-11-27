@@ -25,7 +25,7 @@ func (a *Agent) startGitAuth(ctx context.Context) func() {
 
 func GitAuthorization(ctx context.Context, config string, r gitauth.Request, output io.Writer) error {
 	if r.Action != "manage" {
-		return errors.New("use remote-agent github login/status/logout")
+		return errors.New("unsupported credential management request")
 	}
 	return gitauth.CallLocal(ctx, config, r, output)
 }
