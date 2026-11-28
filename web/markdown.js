@@ -62,7 +62,8 @@
       : "在该客户端的文件管理器中使用此路径，打开对应文件或目录。";
     fileDialog.showModal(); fileCopy.focus();
   }
-  window.renderMarkdown = (element, source) => {
+  window.renderMarkdown = (element, source, route) => {
+    element.filePreviewRoute = route;
     if (element.renderedSource === source) return;
     element.renderedSource = source;
     element.classList.add("markdown-body");
@@ -90,7 +91,12 @@
     }
     for (const button of element.querySelectorAll("button.local-file-link")) {
       const path = button.dataset.localPath;
-      button.onclick = () => showLocalFile(path, button);
+      button.onclick = () => {
+        const fallback = () => showLocalFile(path, button);
+        const origin = element.filePreviewRoute;
+        if (origin?.clientId && origin?.projectId && window.filePreview?.imageName(path)) window.filePreview.local(path, origin, button, fallback);
+        else fallback();
+      };
     }
     for (const table of element.querySelectorAll("table")) {
       const wrap = document.createElement("div"); wrap.className = "markdown-table"; table.replaceWith(wrap); wrap.append(table);

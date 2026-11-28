@@ -1,6 +1,6 @@
 /* File bytes go to the selected client; localStorage only keeps attachment refs. */
 (() => {
-  const drafts=new Map();let revision=0;
+  const drafts=new Map();
   const key=()=>JSON.stringify(draftContext());
   const items=()=>drafts.get(key()) || [];
   const ready=rows=>rows.filter(f=>f.id && !f.uploading && !f.error).map(({id,name,mime,size})=>({id,name,mime,size}));
@@ -42,9 +42,10 @@
       } catch(error) {item.uploading=false;item.error=error.message;if(identity===key())render();notice(error.message)}
     }
   }
-  async function bytes(ref,serviceId,sessionId) {
+  async function bytes(ref,serviceId,sessionId,signal) {
     const peer=state.peer, chunks=[];let offset=0;
     while(offset<ref.size){
+      signal.throwIfAborted();
       if(state.peer!==peer || !peer)throw Error("请先连接附件所在的客户端");
       const result=await rpc("attachments.read",{serviceId,sessionId,path:ref.id,cursor:offset});
       if(result.nextOffset<=offset || result.nextOffset>ref.size)throw Error("附件响应无效");
@@ -52,19 +53,11 @@
     }
     return new Blob(chunks,{type:ref.mime || "application/octet-stream"});
   }
-  async function open(ref,serviceId,sessionId) {
-    const stamp=++revision;
-    const preview=$("attachment-preview"),content=$("attachment-preview-content");
-    $("attachment-preview-title").textContent=ref.name;content.replaceChildren(node("p","正在从客户端读取附件…","muted"));preview.showModal();
-    try {
-      const blob=await bytes(ref,serviceId,sessionId);if(!preview.open || stamp!==revision)return;
-      const url=URL.createObjectURL(blob),download=node("a","下载文件","secondary");download.href=url;download.download=ref.name;
-      const clean=()=>{URL.revokeObjectURL(url);preview.removeEventListener("close",clean)};preview.addEventListener("close",clean);
-      content.replaceChildren();if(["image/png","image/jpeg","image/webp","image/gif"].includes(ref.mime)){const img=node("img");img.src=url;img.alt=ref.name;content.append(img)}
-      content.append(download);
-    }catch(error){if(stamp===revision)content.replaceChildren(node("p",error.message,"attachment-error"))}
+  function open(ref,serviceId,sessionId) {
+    return filePreview.open(ref.name, async signal => ({
+      blob:await bytes(ref,serviceId,sessionId,signal), image:filePreview.rasterType(ref.mime), download:true, downloadName:ref.name,
+    }));
   }
-  $("attachment-preview").addEventListener("close",()=>revision++);
   window.chatAttachments={
     snapshot:()=>ready(items()),busy:()=>items().some(f=>f.uploading),
     restore(refs){const rows=items(),pending=rows.filter(f=>f.uploading);rows.splice(0,rows.length,...refs.filter(f=>f?.id&&typeof f.name==="string"&&f.size>0),...pending);drafts.set(key(),rows);render()},

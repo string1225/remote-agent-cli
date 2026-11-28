@@ -171,7 +171,24 @@ func (s *Server) downloadSharedFile(w http.ResponseWriter, r *http.Request) {
 	}
 	disposition := "attachment"
 	w.Header().Set("Content-Type", "application/octet-stream")
-	if r.URL.Query().Get("view") == "1" {
+	imageRequested := r.URL.Query().Get("image") == "1"
+	if r.Method == http.MethodHead || imageRequested {
+		var header [512]byte
+		count, _ := file.ReadAt(header[:], 0)
+		imageType := protocol.PreviewImageType(header[:count])
+		if imageType != "" {
+			w.Header().Set("X-File-Preview-Type", imageType)
+		}
+		if imageRequested {
+			if imageType == "" {
+				fail(w, http.StatusUnsupportedMediaType, "file is not a supported image")
+				return
+			}
+			disposition = "inline"
+			w.Header().Set("Content-Type", imageType)
+		}
+	}
+	if !imageRequested && r.URL.Query().Get("view") == "1" {
 		if !isHTMLReport(metadata.Name) {
 			fail(w, http.StatusUnsupportedMediaType, "only HTML reports support preview")
 			return

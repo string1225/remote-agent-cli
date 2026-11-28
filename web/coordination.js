@@ -54,7 +54,7 @@
     const card=node("article",undefined,"message assistant work-report");
     const origin=report.origin;
     const title=node("div",`${origin.name||"下游管家"} · ${report.status==="ready"?"已返回结果":report.status==="progress"?"进度更新":"需检查"}`,"message-label");
-    const text=node("div",undefined,"message-text"); renderMarkdown(text,report.summary);
+    const text=node("div",undefined,"message-text"); renderMarkdown(text,report.summary,origin);
     const meta=node("p",`来源 ${origin.clientId} / ${origin.projectId} · 会话 ${origin.sessionId}`,"work-source");
     const buttons=node("div",undefined,"work-report-actions");
     const reply=node("button","直接回复此结果"),open=node("button","打开执行会话");

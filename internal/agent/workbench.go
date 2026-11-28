@@ -50,9 +50,12 @@ func (a *Agent) handleWorkbench(ctx context.Context, req protocol.Request, send 
 			var workspace string
 			workspace, err = config.Workspace(project.Workspace)
 			if err == nil {
-				if req.Type == "workspace.changes" {
+				switch req.Type {
+				case "workspace.changes":
 					result, err = workspaceChanges(ctx, workspace)
-				} else {
+				case "workspace.image":
+					result, err = workspaceImage(workspace, req.Path, req.Cursor)
+				default:
 					result, err = workspaceDiff(ctx, workspace, req.Path)
 				}
 			}

@@ -381,7 +381,7 @@ func (a *Agent) handle(p *peer, req protocol.Request, send func(protocol.Event) 
 	}
 	defer a.endOperation()
 	switch req.Type {
-	case "workspace.changes", "workspace.diff", "sessions.children", "diagnostics.snapshot":
+	case "workspace.changes", "workspace.diff", "workspace.image", "sessions.children", "diagnostics.snapshot":
 		a.handleWorkbench(p.ctx, req, send)
 	case "todos.call", "todos.validate", "todos.deliver":
 		if !p.accountTools {

@@ -25,6 +25,7 @@
     <script src="./markdown.js" defer></script>
     <script src="./session-cache.js" defer></script>
     <script src="./app.js" defer></script>
+    <script src="./file-preview.js" defer></script>
     <script src="./attachments.js" defer></script>
     <script src="./device-settings.js" defer></script>
     <script src="./device-maintenance.js" defer></script>
@@ -287,7 +288,7 @@
       <button id="device-menu-channel" role="menuitem" type="button" hidden>配置 IM 渠道</button>
       <button id="device-menu-delete" role="menuitem" type="button" class="danger-action">删除客户端</button>
     </div>
-    <dialog id="attachment-preview" class="attachment-preview"><div class="dialog-head"><h2 id="attachment-preview-title">附件</h2><button class="icon-button close-dialog" aria-label="关闭">×</button></div><div id="attachment-preview-content"></div></dialog>
+    <dialog id="attachment-preview" class="attachment-preview" aria-labelledby="attachment-preview-title"><div class="dialog-head"><h2 id="attachment-preview-title">附件</h2><button class="icon-button close-dialog" aria-label="关闭">×</button></div><div id="attachment-preview-content"></div></dialog>
     <div id="session-menu" class="context-menu" role="menu" aria-label="会话操作" hidden>
       <button id="session-menu-rename" role="menuitem" type="button">重命名</button>
       <button id="session-menu-archive" role="menuitem" type="button">归档</button>

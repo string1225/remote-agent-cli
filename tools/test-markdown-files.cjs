@@ -5,6 +5,9 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.UI_BASE_URL || 'https://markdown-files.test/agents/';
 const web = path.resolve(process.env.UI_WEB_ROOT || 'web');
 const wol = 'C:\\Users\\Public\\Documents\\WOL-Setup\\Enable-WOL.cmd';
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const sharedImage = new URL('files/'+'a'.repeat(43),base).href;
+const sharedText = new URL('files/'+'b'.repeat(43),base).href;
 
 (async () => {
   const browser = await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL || 'msedge'});
@@ -91,9 +94,62 @@ const wol = 'C:\\Users\\Public\\Documents\\WOL-Setup\\Enable-WOL.cmd';
         assert.equal(await link.getAttribute('target'),'_blank');
         assert.equal(await link.getAttribute('rel'),'noopener noreferrer');
       }
+      await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+      const imageBody=Buffer.from(png,'base64');
+      await page.route('https://images.test/picture.PNG?size=2',route=>{
+        assert.equal(route.request().headers()['referer'],undefined);
+        return route.fulfill({contentType:'image/png',body:imageBody});
+      });
+      await page.route(url=>url.href.startsWith(sharedImage),route=>{
+        if (route.request().method()==='HEAD') return route.fulfill({headers:{'x-file-preview-type':'image/png'}});
+        assert.equal(new URL(route.request().url()).searchParams.get('image'),'1');
+        return route.fulfill({contentType:'image/png',body:imageBody});
+      });
+      await page.route(sharedText,route=>route.fulfill({headers:{'content-disposition':'attachment; filename="report.txt"'},contentType:'application/octet-stream',body:'plain document'}));
+      await page.evaluate(({sharedImage,sharedText,png})=>{
+        const host=document.querySelector('#file-fixture');
+        document.querySelector('#attachment-preview').hidden=false;
+        renderMarkdown(host,[`[站内图片](${sharedImage})`,`[普通下载](${sharedText})`,'[本机截图](C:/project/screen.png)'].join('\n\n'),{clientId:'source',projectId:'project'});
+        const plain=document.createElement('a'); plain.href='https://images.test/picture.PNG?size=2'; plain.textContent='普通区域的图片链接'; plain.target='_blank'; host.append(plain);
+        state.peer={clientId:'source',ws:{close(){}}};
+        window.previewRequests=[];
+        window.rpc=async (type,params)=>{
+          window.previewRequests.push({type,...params});
+          return {mime:'image/png',size:atob(png).length,nextOffset:atob(png).length,data:png};
+        };
+      },{sharedImage,sharedText,png});
+      assert(requests.every(url=>!url.includes('images.test/')&&!url.startsWith(sharedImage)),'images are not fetched before a click');
+      const preview=page.locator('#attachment-preview');
+      for (const name of ['普通区域的图片链接','站内图片','本机截图']) {
+        const trigger=page.locator('#file-fixture').getByText(name,{exact:true});
+        await trigger.click();
+        await preview.locator('img').waitFor({state:'visible'});
+        assert.equal(await preview.locator('img').evaluate(img=>img.naturalWidth),1);
+        assert.equal(page.context().pages().length,1,'image did not open in a browser tab');
+        await page.keyboard.press('Escape'); await preview.waitFor({state:'hidden'});
+        assert.equal(await trigger.evaluate(el=>el===document.activeElement),true);
+      }
+      assert.deepEqual(await page.evaluate(()=>window.previewRequests),[{type:'workspace.image',serviceId:'project',path:'C:\\project\\screen.png',cursor:0}]);
+      await page.evaluate(()=>{state.peer={clientId:'different',ws:{close(){}}};});
+      await page.getByRole('button',{name:'本机截图',exact:true}).click();
+      await preview.getByRole('button',{name:'查看文件路径',exact:true}).click();
+      assert.equal(await field.inputValue(),'C:\\project\\screen.png');
+      await page.keyboard.press('Escape'); await dialog.waitFor({state:'hidden'});
+      const downloadPending=page.waitForEvent('download');
+      await page.getByRole('link',{name:'普通下载',exact:true}).click();
+      const download=await downloadPending;
+      assert.equal(download.suggestedFilename(),'report.txt');
+      assert.equal(await preview.isVisible(),false,'non-image share was not previewed');
+      await page.evaluate(png=>{
+        state.serviceId='project'; state.session={id:'chat'}; state.peer={clientId:'source',ws:{close(){}}};
+        window.chatAttachments.renderHistory(document.querySelector('#file-fixture'),[{id:'attachment',name:'附件.png',mime:'image/png',size:atob(png).length}]);
+      },png);
+      await page.getByRole('button',{name:'图片 · 附件.png',exact:true}).click();
+      await preview.locator('img').waitFor({state:'visible'});
+      assert.equal(await preview.getByRole('link',{name:'下载文件'}).getAttribute('download'),'附件.png');
       assert.deepEqual(errors,[]);
       await page.close();
     }
-    console.log('PASS: reported file link, inline paths, encoded file URLs, UNC, keyboard/copy/fallback, themes, phone/landscape, no execution and safe web links');
+    console.log('PASS: safe paths and clipboard, external/shared/workspace/attachment image previews, downloads, desktop and mobile themes');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -187,7 +187,7 @@
     edit.disabled = row.reply?.state === "pending";
     tools.append(node("span", statusLabels[row.status] || row.status, "todo-status"),edit);
     if (row.sessionId) tools.append(iconAction("在新窗口打开会话", "open", () => openSourceSession(row)));
-    top.append(title, tools); renderMarkdown(body, row.body || ""); card.append(top, body);
+    top.append(title, tools); renderMarkdown(body, row.body || "", row); card.append(top, body);
     const device = state.agents.find(a => a.id === row.clientId), project = device?.services?.find(p => p.id === row.projectId);
     if (row.sessionId) {
       const route = node("div", undefined, "todo-route"), session = node("span", `会话 ${row.sessionId.slice(0, 8)}${row.sessionId.length > 8 ? "…" : ""}`, "todo-session-ref");

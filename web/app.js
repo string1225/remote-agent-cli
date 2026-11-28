@@ -422,7 +422,7 @@ async function connectDevice(agent, selection = {}) {
   const ws = new WebSocket(
     `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${basePath}/api/agents/${agent.id}/connect`,
   );
-  const peer = {ws, connecting:true, lastPong:Date.now()};
+  const peer = {ws, clientId:agent.id, connecting:true, lastPong:Date.now()};
   peer.ready = new Promise((resolve, reject) => { peer.resolve = resolve; peer.reject = reject; });
   state.peer = peer;
   setRunning(state.running);
@@ -986,7 +986,7 @@ function renderChat() {
       const timing = el.querySelector(".run-timing");
       timing.textContent = turnTimingText(timings.get(g.turnId));
       timing.hidden = !timing.textContent;
-      renderMarkdown(text, g.text);
+      renderMarkdown(text, g.text, {clientId:state.selected?.id, projectId:state.serviceId});
     }
     else text.textContent = g.text;
     window.chatAttachments?.renderHistory(el, state.entries.filter(e=>e.turnId===g.turnId && e.role===g.role).flatMap(e=>e.attachments || []));
