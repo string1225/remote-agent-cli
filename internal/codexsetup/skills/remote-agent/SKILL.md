@@ -106,7 +106,14 @@ curl --proxy http://127.0.0.1:17891 https://chatgpt.com/
 
 用户可在网页“服务器与 GitHub”或 CLI `servers add --name NAME --host IP --user USER` 隐藏输入密码，客户端自动生成密钥、追加远端公钥并验证 SSH。不要让用户把服务器密码放进聊天、模型提示或命令参数；需要初始化时指引用户使用该表单或本机终端。`servers list/test/remove` 查询、测试或归档连接；列表仅有目标、指纹及 `ssh -F CONFIG ALIAS` 配置路径，不返回私钥。连接属于所选客户端，不跨设备复制私钥。
 
-GitHub 授权缺失或失效时，在执行 Git 操作的同一环境和身份运行 `gh auth login --hostname github.com --git-protocol https --web`。只发 GitHub CLI 返回的用户设备码和官方页面 `https://github.com/login/device`，让用户自行确认；保持登录进程运行，用 `gh auth status --hostname github.com` 确认本机授权已保存，再重试原操作。若进程先退出且未保存，重新申请设备码。直连失败时，可启动临时前台 `remote-agent web-proxy run`，仅为本次 `gh` 和 Git 进程指定代理，不改系统或全局 Git 配置。需要时仅为本次 Git 操作指定 `gh auth git-credential`。不要索要 GitHub 密码或 Token。
+GitHub 授权缺失或失效时，使用官方 GitHub CLI 的设备授权，不使用旧的 `remote-agent git login` 或 `remote-agent github login`：
+
+1. 在实际执行 Git 操作的目标客户端，使用同一操作系统身份和 `gh` 配置（包括已设置的 `GH_CONFIG_DIR`）。服务账号不要用桌面账号代登录；多个客户端分别授权，不复制凭据。先运行 `gh auth status --hostname github.com` 检查现有登录。
+2. 需要登录时，在可保持运行的终端或 PTY 中运行 `gh auth login --hostname github.com --git-protocol https --web`。直连失败时可使用该客户端已获授权的临时 `remote-agent web-proxy run`，仅为本次 `gh` 和 Git 进程设置代理，不修改系统或全局 Git 配置；代理也须保持运行直到验证结束。
+3. 拿到一次性用户设备码后，立即在当前轮的进度消息发出设备码及 `https://github.com/login/device`，请用户在自己的浏览器输入并确认。不要发最终回复、关闭终端或要求用户再发一条消息才继续；在同一轮轮询原登录进程，等它报告成功、失败或超时。用户不需要在目标客户端打开浏览器。不要索要密码或 Token。
+4. 登录成功后，在相同身份和配置下再次运行 `gh auth status --hostname github.com`，确认凭据已保存且账号正确，再重试原操作。需要时仅为本次 Git 操作指定 `gh auth git-credential`。若设备码过期或原进程提前退出且未保存凭据，重新申请新码，不复用旧码。
+
+GitHub 登录凭据和 Git 提交身份是两回事。提交前，在目标客户端、实际执行 Git 的账号和目标仓库中，用 `git config --get user.name` 和 `git config --get user.email` 核对身份。若缺失或不确定是否为用户想用的身份，先请用户提供或确认姓名与邮箱；不要从 GitHub 登录名、系统账号或历史提交猜测。对用户给出的身份，默认仅用 `git -c user.name=NAME -c user.email=EMAIL commit …` 作用于本次提交；只有用户要求持久保存时才修改相应配置。不要把用户提供的姓名或邮箱写进内置 skill。
 
 Windows 后台 SSH 用 `remote-agent ssh configure --alias NAME --host HOST --user USER --identity PATH --known-hosts PATH [--port 22]`：用户在桌面终端选择无口令私钥及已核对的 known_hosts，UAC 后导入服务专用副本，原文件保留；后台使用命令返回的显式 `ssh -F CONFIG ALIAS`。不要自行导入其他密钥、改信任记录或更换服务账号；真实连接与授权需对应环境验证。
 
