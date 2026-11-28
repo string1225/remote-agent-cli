@@ -31,7 +31,7 @@ func TestRecentSessionsAcrossClientsAndAccounts(t *testing.T) {
 	path := "/api/recent-sessions"
 	f.request(&http.Client{}, "GET", path, nil, 401)
 	done := make(chan struct{}, 2)
-	respond := func(socket *websocket.Conn, excluded []string, rows []protocol.RecentSession) {
+	respond := func(socket *websocket.Conn, excluded []string, payload any) {
 		defer func() { done <- struct{}{} }()
 		socket.SetReadDeadline(time.Now().Add(5 * time.Second))
 		var open, request protocol.Signal
@@ -43,7 +43,7 @@ func TestRecentSessionsAcrossClientsAndAccounts(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if err := socket.ReadJSON(&request); err != nil || request.Request == nil || request.Request.Type != "sessions.recent" {
+		if err := socket.ReadJSON(&request); err != nil || request.Request == nil || request.Request.Type != "sessions.recent" || !request.Request.IncludeUnread {
 			t.Errorf("expected recent sessions request: %+v, %v", request, err)
 			return
 		}
@@ -51,7 +51,7 @@ func TestRecentSessionsAcrossClientsAndAccounts(t *testing.T) {
 		if json.Unmarshal(request.Request.Body, &actual) != nil || !slices.Equal(actual, excluded) {
 			t.Errorf("wrong excluded projects: %v, want %v", actual, excluded)
 		}
-		if err := socket.WriteJSON(protocol.Signal{Type: "event", PeerID: open.PeerID, Event: &protocol.Event{ID: request.Request.ID, Type: "result", Data: rows}}); err != nil {
+		if err := socket.WriteJSON(protocol.Signal{Type: "event", PeerID: open.PeerID, Event: &protocol.Event{ID: request.Request.ID, Type: "result", Data: payload}}); err != nil {
 			t.Error(err)
 		}
 	}
@@ -60,19 +60,20 @@ func TestRecentSessionsAcrossClientsAndAccounts(t *testing.T) {
 		{ProjectID: "project-b", SessionID: "another-project", ReplyAt: 20},
 		{ProjectID: "archive", SessionID: "archived", ReplyAt: 999},
 	})
-	go respond(secondSocket, nil, []protocol.RecentSession{
-		{ClientID: other.ID, ProjectID: "project-a", SessionID: "freshest", ReplyAt: 30},
+	go respond(secondSocket, nil, protocol.RecentSessionsOverview{HasUnread: true, Sessions: []protocol.RecentSession{
+		{ClientID: other.ID, ProjectID: "project-a", SessionID: "freshest", ReplyAt: 30, UnreadCompletionAt: 40},
 		{ProjectID: "nonexistent", SessionID: "unregistered", ReplyAt: 999},
-	})
+	}})
 	response := f.request(owner, "GET", path, nil, 200)
 	<-done
 	<-done
 	var out struct {
-		Sessions []protocol.RecentSession `json:"sessions"`
-		Synced   []string                 `json:"synced"`
-		Missing  []string                 `json:"missing"`
+		Sessions      []protocol.RecentSession `json:"sessions"`
+		Synced        []string                 `json:"synced"`
+		Missing       []string                 `json:"missing"`
+		UnreadClients []string                 `json:"unreadClients"`
 	}
-	if json.Unmarshal(response, &out) != nil || len(out.Sessions) != 3 || len(out.Synced) != 2 || !reflect.DeepEqual(out.Missing, []string{offline.ID}) {
+	if json.Unmarshal(response, &out) != nil || len(out.Sessions) != 3 || len(out.Synced) != 2 || !reflect.DeepEqual(out.Missing, []string{offline.ID}) || !slices.Equal(out.UnreadClients, []string{second.ID}) || out.Sessions[0].UnreadCompletionAt != 40 {
 		t.Fatalf("unexpected sync result: %s", response)
 	}
 	for index, want := range []struct{ client, session string }{{second.ID, "freshest"}, {first.ID, "another-project"}, {first.ID, "first"}} {

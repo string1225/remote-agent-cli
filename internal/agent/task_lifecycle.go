@@ -51,9 +51,32 @@ func (h historyStore) finishQueuedTask(task queuedTask, status string, runErr er
 		}
 		session.TaskStatus, session.TaskError = status, ""
 		session.TaskCompletedAt = time.Now().UnixMilli()
+		if status != "cancelled" {
+			session.LastCompletionAt = max(session.LastCompletionAt+1, session.TaskCompletedAt)
+		}
 		if runErr != nil {
 			session.TaskError = runErr.Error()
 		}
 		return saveSession(tx, session)
 	})
+}
+
+func (h historyStore) markCompletionRead(projectID, sessionID string, completedAt int64) (int64, error) {
+	var readAt int64
+	err := h.transact(true, func(tx *bolt.Tx) error {
+		session, err := sessionFrom(tx, sessionID)
+		if err != nil {
+			return err
+		}
+		if session.ServiceID != projectID || session.DeletedAt != 0 || completedAt <= 0 || completedAt > session.LastCompletionAt {
+			return errors.New("invalid session completion")
+		}
+		readAt = max(session.ReadCompletionAt, completedAt)
+		if readAt == session.ReadCompletionAt {
+			return nil
+		}
+		session.ReadCompletionAt = readAt
+		return saveSession(tx, session)
+	})
+	return readAt, err
 }

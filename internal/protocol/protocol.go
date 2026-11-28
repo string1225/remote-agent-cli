@@ -57,6 +57,7 @@ type Signal struct {
 }
 
 type Request struct {
+	IncludeUnread  bool            `json:"includeUnread,omitempty"`
 	InternalReport bool            `json:"-"`
 	AllowIM        bool            `json:"-"`
 	RequireIdle    bool            `json:"-"`

@@ -34,6 +34,9 @@ type Conversation struct {
 	TaskAcceptedAt  int64           `json:"taskAcceptedAt,omitempty"`
 	TaskStartedAt   int64           `json:"taskStartedAt,omitempty"`
 	TaskCompletedAt int64           `json:"taskCompletedAt,omitempty"`
+
+	LastCompletionAt int64 `json:"lastCompletionAt,omitempty"`
+	ReadCompletionAt int64 `json:"readCompletionAt,omitempty"`
 }
 
 type ChatEntry struct {
@@ -62,6 +65,13 @@ type RecentSession struct {
 	Title     string `json:"title"`
 	ReplyAt   int64  `json:"replyAt"`
 	Preview   string `json:"preview"`
+
+	UnreadCompletionAt int64 `json:"unreadCompletionAt,omitempty"`
+}
+
+type RecentSessionsOverview struct {
+	Sessions  []RecentSession `json:"sessions"`
+	HasUnread bool            `json:"hasUnread"`
 }
 
 func (s RecentSession) NewerThan(other RecentSession) bool {

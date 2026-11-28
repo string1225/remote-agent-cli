@@ -23,6 +23,8 @@ button:focus-visible,a:focus-visible,summary:focus-visible { outline:3px solid #
 .recent-card:hover,.recent-card[aria-current] { background:var(--hover); }
 .recent-card small { color:var(--muted); }
 .recent-card span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-size:12px; }
+.completion-dot, .recent-card .completion-dot { display:inline-block; width:7px; height:7px; margin-inline-end:6px; border-radius:50%; background:#e5484d; vertical-align:middle; }
+.device-row > .completion-dot { flex:none; margin-inline-end:0; }
 #recent-back { white-space:nowrap; }
 .recent-card:focus-visible { outline-offset:-2px; }
 @media (min-width:761px) {

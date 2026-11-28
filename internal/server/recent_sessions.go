@@ -13,9 +13,10 @@ import (
 )
 
 type recentSessionsResult struct {
-	Sessions []protocol.RecentSession `json:"sessions"`
-	Synced   []string                 `json:"synced"`
-	Missing  []string                 `json:"missing"`
+	Sessions      []protocol.RecentSession `json:"sessions"`
+	Synced        []string                 `json:"synced"`
+	Missing       []string                 `json:"missing"`
+	UnreadClients []string                 `json:"unreadClients"`
 }
 
 func (s *Server) recentSessions(w http.ResponseWriter, r *http.Request) {
@@ -30,7 +31,7 @@ func (s *Server) recentSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 	defer cancel()
-	results := make([][]protocol.RecentSession, len(clients))
+	results := make([]protocol.RecentSessionsOverview, len(clients))
 	var workers sync.WaitGroup
 	jobs := make(chan int, len(clients))
 	for index, client := range clients {
@@ -52,11 +53,14 @@ func (s *Server) recentSessions(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	workers.Wait()
-	result := recentSessionsResult{Sessions: []protocol.RecentSession{}, Synced: []string{}, Missing: []string{}}
+	result := recentSessionsResult{Sessions: []protocol.RecentSession{}, Synced: []string{}, Missing: []string{}, UnreadClients: []string{}}
 	for index, client := range clients {
-		if results[index] != nil {
+		if results[index].Sessions != nil {
 			result.Synced = append(result.Synced, client.ID)
-			result.Sessions = append(result.Sessions, results[index]...)
+			result.Sessions = append(result.Sessions, results[index].Sessions...)
+			if results[index].HasUnread {
+				result.UnreadClients = append(result.UnreadClients, client.ID)
+			}
 		} else if client.Enrolled {
 			result.Missing = append(result.Missing, client.ID)
 		}
@@ -67,7 +71,7 @@ func (s *Server) recentSessions(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, result)
 }
 
-func (s *Server) clientRecentSessions(ctx context.Context, userID string, client store.Agent) []protocol.RecentSession {
+func (s *Server) clientRecentSessions(ctx context.Context, userID string, client store.Agent) (result protocol.RecentSessionsOverview) {
 	excluded := []string{}
 	for _, project := range client.Services {
 		if project.ArchivedAt != 0 {
@@ -79,17 +83,24 @@ func (s *Server) clientRecentSessions(ctx context.Context, userID string, client
 		current, err := s.Store.Agent(client.ID)
 		return current, err == nil && current.UserID == userID && current.Enrolled && !current.Revoked
 	}
-	raw, err := s.accountRelay(ctx, client.ID, userID, protocol.Request{Type: "sessions.recent", Body: body}, func() bool {
+	raw, err := s.accountRelay(ctx, client.ID, userID, protocol.Request{Type: "sessions.recent", Body: body, IncludeUnread: true}, func() bool {
 		_, ok := readClient()
 		return ok
 	})
-	var rows []protocol.RecentSession
-	if err != nil || json.Unmarshal(raw, &rows) != nil || rows == nil || len(rows) > protocol.RecentSessionLimit {
-		return nil
+	if err != nil {
+		return result
+	}
+	if json.Unmarshal(raw, &result) != nil {
+		result = protocol.RecentSessionsOverview{}
+		_ = json.Unmarshal(raw, &result.Sessions)
+	}
+	rows := result.Sessions
+	if rows == nil || len(rows) > protocol.RecentSessionLimit {
+		return protocol.RecentSessionsOverview{}
 	}
 	current, ok := readClient()
 	if !ok {
-		return nil
+		return protocol.RecentSessionsOverview{}
 	}
 	projects := make(map[string]bool)
 	for _, project := range current.Services {
@@ -104,5 +115,6 @@ func (s *Server) clientRecentSessions(ctx context.Context, userID string, client
 			filtered = append(filtered, row)
 		}
 	}
-	return filtered
+	result.Sessions = filtered
+	return result
 }

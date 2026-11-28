@@ -91,3 +91,68 @@ func TestFullQueueRejectsBeforeCreatingDurableTask(t *testing.T) {
 		t.Fatal(found, err)
 	}
 }
+
+func TestCompletionReadWatermark(t *testing.T) {
+	a, project := concurrencyFixture(t)
+	history := a.historyStore()
+	task := queuedTask{newSession: true, start: protocol.TaskStart{ServiceID: project.ID, Prompt: "prompt"}, result: protocol.TaskStarted{TaskID: "task-first", Session: protocol.Conversation{ID: "session", ServiceID: project.ID}}}
+	finish := func(status string) protocol.Conversation {
+		t.Helper()
+		if err := a.persistQueuedTask(task); err != nil {
+			t.Fatal(err)
+		}
+		if err := history.markTaskRunning(task); err != nil {
+			t.Fatal(err)
+		}
+		if err := history.finishQueuedTask(task, status, nil); err != nil {
+			t.Fatal(err)
+		}
+		session, err := history.get(task.result.Session.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	first := finish("done")
+	if first.LastCompletionAt <= 0 || first.ReadCompletionAt != 0 {
+		t.Fatal(first)
+	}
+	projects := map[string]bool{project.ID: true}
+	overview, err := history.recentSessions(context.Background(), projects)
+	if err != nil || !overview.HasUnread || len(overview.Sessions) != 0 {
+		t.Fatal("a completion without reply still badges the device", overview, err)
+	}
+	if _, err := history.append(first.ID, protocol.ChatEntry{Role: "assistant", Text: "reply"}); err != nil {
+		t.Fatal(err)
+	}
+	task.newSession, task.result.TaskID = false, "task-second"
+	second := finish("failed")
+	if second.LastCompletionAt <= first.LastCompletionAt {
+		t.Fatal("subsequent completion was not versioned", second)
+	}
+	if _, err := history.markCompletionRead("wrong-project", second.ID, second.LastCompletionAt); err == nil {
+		t.Fatal("wrong project accepted")
+	}
+	if _, err := history.markCompletionRead(project.ID, second.ID, second.LastCompletionAt+1); err == nil {
+		t.Fatal("unseen future completion accepted")
+	}
+	if at, err := history.markCompletionRead(project.ID, first.ID, first.LastCompletionAt); err != nil || at != first.LastCompletionAt {
+		t.Fatal(at, err)
+	}
+	overview, err = history.recentSessions(context.Background(), projects)
+	if err != nil || !overview.HasUnread || len(overview.Sessions) != 1 || overview.Sessions[0].UnreadCompletionAt != second.LastCompletionAt {
+		t.Fatal("reading an old completion cleared the new one", overview, err)
+	}
+	if _, err := history.markCompletionRead(project.ID, second.ID, second.LastCompletionAt); err != nil {
+		t.Fatal(err)
+	}
+	task.result.TaskID = "task-cancelled"
+	cancelled := finish("cancelled")
+	if cancelled.LastCompletionAt != second.LastCompletionAt || cancelled.ReadCompletionAt != second.LastCompletionAt {
+		t.Fatal("cancellation resurrected a previously read completion", cancelled)
+	}
+	overview, err = history.recentSessions(context.Background(), projects)
+	if err != nil || overview.HasUnread || overview.Sessions[0].UnreadCompletionAt != 0 {
+		t.Fatal("completion still unread after reopening history", overview, err)
+	}
+}

@@ -481,12 +481,28 @@ func (a *Agent) handle(p *peer, req protocol.Request, send func(protocol.Event) 
 		for _, id := range excluded {
 			delete(projects, id)
 		}
-		rows, err := a.historyStore().recentSessions(p.ctx, projects)
+		overview, err := a.historyStore().recentSessions(p.ctx, projects)
 		if err != nil {
 			fail(err)
 			return
 		}
-		_ = send(protocol.Event{ID: req.ID, Type: "result", Data: rows})
+		if req.IncludeUnread {
+			_ = send(protocol.Event{ID: req.ID, Type: "result", Data: overview})
+		} else {
+			_ = send(protocol.Event{ID: req.ID, Type: "result", Data: overview.Sessions})
+		}
+	case "sessions.mark-read":
+		var completedAt int64
+		if req.ServiceID == "" || json.Unmarshal(req.Body, &completedAt) != nil {
+			fail(errors.New("invalid session completion"))
+			return
+		}
+		readAt, err := a.historyStore().markCompletionRead(req.ServiceID, req.SessionID, completedAt)
+		if err != nil {
+			fail(err)
+			return
+		}
+		_ = send(protocol.Event{ID: req.ID, Type: "result", Data: readAt})
 	case "sessions.get":
 		page, err := a.historyStore().readWindow(req.SessionID, req.Cursor, req.Before, req.Turns)
 		if err != nil {

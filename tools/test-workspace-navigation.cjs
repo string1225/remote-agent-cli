@@ -25,12 +25,12 @@ const root = path.resolve(process.env.NAVIGATION_ROOT || '.');
     });
     await page.addInitScript(() => {
       const project = (id,name) => ({id,name,provider:'codex',workspace:'/'+name});
-      const session = (id,serviceId) => ({id,serviceId,title:id,updatedAt:Date.now(),lastMessageAt:Date.now()});
+      const session = (id,serviceId) => ({id,serviceId,title:id,updatedAt:Date.now(),lastMessageAt:Date.now(),...window.fixture?.completions[id]});
       const entries = name => Array.from({length:35},(_,i) => ({seq:i+1,turnId:name+i,role:i%2?'assistant':'user',kind:'stdout',text:name+' message '+i+'\n'+('Long fixture transcript. '.repeat(8))}));
       const a = {id:'a',name:'Computer A',os:'windows',online:true,services:[project('p1','Project One'),project('p2','Project Two')]};
       const b = {id:'b',name:'Computer B',os:'linux',online:true,services:[project('p3','Project Three')]};
       const meta = agent => ({services:agent.services,providers:{codex:{available:true}},permissionMode:'full',backgroundRuns:true,attachments:false});
-      window.fixture = {agents:[a,b],sockets:[],requests:[],pending:[],delay:true,session,entries,meta};
+      window.fixture = {agents:[a,b],sockets:[],requests:[],pending:[],delay:true,session,entries,meta,completions:{}};
       fixture.recent = {synced:['a','b'],missing:[],sessions:[
         {clientId:'b',projectId:'p3',sessionId:'s3',title:'Latest reply',replyAt:3100,preview:'Newest text from Computer B'},
         {clientId:'a',projectId:'p2',sessionId:'s2',title:'Another reply',replyAt:2100,preview:'Text from Project Two'},
@@ -56,8 +56,21 @@ const root = path.resolve(process.env.NAVIGATION_ROOT || '.');
           const message=JSON.parse(raw);if(message.type==='ping'){this.emit({type:'pong'});return;}
           const request=message.request;fixture.requests.push({client:this.client,...request});
           if(request.type==='services.list'){this.reply(request,meta(fixture.agents.find(a=>a.id===this.client)));return;}
+          if(request.type==='sessions.mark-read'){
+            const completion=fixture.completions[request.sessionId];
+            if(!completion || completion.lastCompletionAt!==request.body)throw Error('Unexpected completion acknowledgement');
+            completion.readCompletionAt=request.body;
+            const row=fixture.recent.sessions.find(row=>row.sessionId===request.sessionId);
+            if(row)delete row.unreadCompletionAt;
+            fixture.recent.unreadClients=fixture.recent.sessions.filter(row=>row.unreadCompletionAt).map(row=>row.clientId);
+            this.reply(request,request.body);return;
+          }
           const respond=()=>{
-            if(request.type==='sessions.list')this.reply(request,{sessions:[session(({p1:'s1',p2:'s2',p3:'s3'})[request.serviceId],request.serviceId)],nextCursor:0});
+            if(request.type==='sessions.list'){
+              const sessions=[session(({p1:'s1',p2:'s2',p3:'s3'})[request.serviceId],request.serviceId)];
+              if(request.serviceId==='p2'&&fixture.completions['another-in-p2'])sessions.push({...session('another-in-p2','p2'),updatedAt:sessions[0].updatedAt-1000});
+              this.reply(request,{sessions,nextCursor:0});
+            }
             else if(request.type==='sessions.get')this.reply(request,{session:session(request.sessionId,({s1:'p1',s2:'p2',s3:'p3'})[request.sessionId]),entries:request.cursor?[]:entries('fresh '+request.sessionId),nextCursor:0});
           };
           if(fixture.delay)fixture.pending.push({client:this.client,request,respond});else respond();
@@ -166,6 +179,38 @@ const root = path.resolve(process.env.NAVIGATION_ROOT || '.');
     assert(await page.locator('#chat-pane').isVisible());
     await page.goBack();
     await page.locator('#recent-pane').waitFor({state:'visible'});
-    console.log('PASS: legacy deep links, cached startup and navigation, background reconciliation, drafts, offline recovery, cross-client latest replies, URL history and mobile reopen');
+    await page.evaluate(async () => {
+      await state.recent?.request;
+      fixture.delay=false;
+      for(const [id,completedAt] of [['s1',5100],['s2',5200]]) {
+        fixture.completions[id]={lastCompletionAt:completedAt};
+        fixture.recent.sessions.find(row=>row.sessionId===id).unreadCompletionAt=completedAt;
+      }
+      fixture.recent.unreadClients=['a'];
+      await refreshRecentSessions();
+    });
+    await page.waitForFunction(()=>state.sessionRoute?.overview && state.peer?.clientId==='a' && state.session?.id==='s1');
+    await page.evaluate(()=>{if(state.peer.ws.readyState===0)state.peer.ws.open();});
+    await page.waitForFunction(()=>state.historyReady && state.session?.lastCompletionAt===5100);
+    const dot = '.completion-dot';
+    const recentCard = title => page.locator('#recent-list .recent-card').filter({hasText:title});
+    const clientDot = page.locator('.device-row').filter({hasText:'Computer A'}).locator(dot);
+    assert.equal(await recentCard('Earlier reply').locator(dot).count(),1);
+    assert.equal(await clientDot.count(),1);
+    assert.equal(await page.evaluate(()=>fixture.requests.filter(row=>row.type==='sessions.mark-read').length),0,'mobile overview must not read its hidden session');
+    await page.setViewportSize({width:1360,height:850});
+    await page.evaluate(()=>pollWorkspace());
+    assert.equal(await recentCard('Earlier reply').locator(dot).count(),1,'automatic desktop preview is not an explicit visit');
+    await recentCard('Earlier reply').click();
+    await recentCard('Earlier reply').locator(dot).waitFor({state:'detached'});
+    assert.equal(await clientDot.count(),1,'other unread sessions keep the device indicator');
+    await recentCard('Another reply').click();
+    await recentCard('Another reply').locator(dot).waitFor({state:'detached'});
+    await clientDot.waitFor({state:'detached'});
+    await page.evaluate(()=>{ fixture.completions['another-in-p2']={lastCompletionAt:5300}; });
+    await page.locator('.project-button').filter({hasText:'Project Two'}).click();
+    await page.locator('#conversation-list .conversation-card').filter({hasText:'another-in-p2'}).locator(dot).waitFor({state:'visible'});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: cached and deep-link navigation, cross-client latest replies, mobile reopen and unread completion badges');
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

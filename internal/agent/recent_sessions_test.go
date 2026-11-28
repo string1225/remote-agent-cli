@@ -49,7 +49,8 @@ func TestRecentSessionsByAssistantReply(t *testing.T) {
 	create("project-a", "Deleted", 0, 1, assistant(950, "must not show"))
 	create("excluded-project", "Hidden", 0, 0, assistant(950, "must not show"))
 	projects := map[string]bool{"project-a": true, "project-b": true}
-	rows, err := history.recentSessions(context.Background(), projects)
+	overview, err := history.recentSessions(context.Background(), projects)
+	rows := overview.Sessions
 	if err != nil || len(rows) != 2 || rows[0].SessionID != newer || rows[0].ReplyAt != 200 || rows[1].SessionID != older || rows[1].ReplyAt != 100 {
 		t.Fatalf("unexpected recent sessions: %+v, %v", rows, err)
 	}
@@ -59,7 +60,8 @@ func TestRecentSessionsByAssistantReply(t *testing.T) {
 	for index := range protocol.RecentSessionLimit + 3 {
 		create("project-a", "More", 0, 0, assistant(int64(1000+index), "reply"))
 	}
-	rows, err = history.recentSessions(context.Background(), projects)
+	overview, err = history.recentSessions(context.Background(), projects)
+	rows = overview.Sessions
 	if err != nil || len(rows) != protocol.RecentSessionLimit || rows[0].ReplyAt != 1032 || rows[len(rows)-1].ReplyAt != 1003 {
 		t.Fatalf("unexpected bounded results: %+v, %v", rows, err)
 	}

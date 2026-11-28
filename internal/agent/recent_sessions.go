@@ -18,8 +18,9 @@ func recentText(text string, limit int) string {
 	return string(runes[:limit-1]) + "…"
 }
 
-func (h historyStore) recentSessions(ctx context.Context, projects map[string]bool) ([]protocol.RecentSession, error) {
+func (h historyStore) recentSessions(ctx context.Context, projects map[string]bool) (protocol.RecentSessionsOverview, error) {
 	rows := make([]protocol.RecentSession, 0, protocol.RecentSessionLimit)
+	hasUnread := false
 	err := h.transact(false, func(tx *bolt.Tx) error {
 		entries := tx.Bucket([]byte("entries"))
 		return tx.Bucket([]byte("sessions")).ForEach(func(id, raw []byte) error {
@@ -32,6 +33,11 @@ func (h historyStore) recentSessions(ctx context.Context, projects map[string]bo
 			}
 			if !projects[session.ServiceID] || session.ArchivedAt != 0 || session.DeletedAt != 0 {
 				return nil
+			}
+			var unreadAt int64
+			if session.LastCompletionAt > session.ReadCompletionAt {
+				unreadAt = session.LastCompletionAt
+				hasUnread = true
 			}
 			bucket := entries.Bucket(id)
 			if bucket == nil {
@@ -49,7 +55,7 @@ func (h historyStore) recentSessions(ctx context.Context, projects map[string]bo
 				if entry.Role != "assistant" || entry.CreatedAt <= 0 || strings.TrimSpace(entry.Text) == "" {
 					continue
 				}
-				row := protocol.RecentSession{ProjectID: session.ServiceID, SessionID: session.ID, Title: recentText(session.Title, 80), ReplyAt: entry.CreatedAt, Preview: recentText(entry.Text, 120)}
+				row := protocol.RecentSession{ProjectID: session.ServiceID, SessionID: session.ID, Title: recentText(session.Title, 80), ReplyAt: entry.CreatedAt, Preview: recentText(entry.Text, 120), UnreadCompletionAt: unreadAt}
 				index := sort.Search(len(rows), func(index int) bool { return row.NewerThan(rows[index]) })
 				if index < protocol.RecentSessionLimit {
 					if len(rows) < protocol.RecentSessionLimit {
@@ -63,5 +69,5 @@ func (h historyStore) recentSessions(ctx context.Context, projects map[string]bo
 			return nil
 		})
 	})
-	return rows, err
+	return protocol.RecentSessionsOverview{Sessions: rows, HasUnread: hasUnread}, err
 }

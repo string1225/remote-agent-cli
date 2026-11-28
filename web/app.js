@@ -87,6 +87,8 @@ function signedOut() {
   state.user = null;
   state.recent = null;
   state.sessionRoute = null;
+  state.unreadClients = null;
+  state.completionReads = null;
   disconnect();
   if (closeSayso) {
     closeSayso();
@@ -105,6 +107,7 @@ async function signedIn() {
   $("auth").hidden = true;
   $("app").hidden = false;
   state.agents = WorkspaceCache.read("agents", [state.user.id]) || [];
+  state.unreadClients = new Set(WorkspaceCache.read("unread-clients", [state.user.id]) || []);
   renderDevices();
   const linked = linkedSessionRoute();
   const restored = linked && state.agents.some(agent => agent.id === linked.get("client"));
@@ -172,7 +175,9 @@ function renderDevices() {
     const row = node("summary", undefined, "device-row");
     const os = ({windows:["windows","Windows"],darwin:["macos","macOS"],linux:["linux","Linux"]})[a.os] || ["windows","客户端"];
     const icon = node("img", undefined, "device-icon"); icon.src = `${basePath}/icons/${os[0]}.svg`; icon.alt = os[1]; icon.title = os[1];
-    row.append(icon, node("span", a.name, "device-name"));
+    row.append(icon);
+    if (state.unreadClients?.has(a.id)) row.append(unreadDot());
+    row.append(node("span", a.name, "device-name"));
     const add = node("button", "＋", "device-add");
     add.title = "新增项目"; add.setAttribute("aria-label", `在 ${a.name} 新增项目`); add.disabled = !a.online;
     add.onclick = async e => { e.preventDefault(); e.stopPropagation(); try { await connectDevice(a); showService(); } catch (e) { notice(e.message); } };
@@ -379,7 +384,10 @@ async function openWorkspace(agent, projectId, sessionId, recent = false) {
   if (url.href !== location.href) history.pushState(null, "", url);
   closeDrawers();
   const ready = syncSessionRoute(true);
-  if (sessionId && state.selected?.id === agent.id && state.serviceId === projectId && state.session?.id === sessionId) scrollChatToLatest();
+  if (sessionId && state.selected?.id === agent.id && state.serviceId === projectId && state.session?.id === sessionId) {
+    scrollChatToLatest();
+    if (state.historyReady && state.session.lastCompletionAt) acknowledgeSessionCompletion(state.session);
+  }
   return ready;
 }
 async function connectDevice(agent, selection = {}) {
@@ -577,7 +585,7 @@ function renderSessions() {
   const older = new Set();
   let nextExpiry = Infinity;
   for (const session of sessions) {
-    if (search || ["queued", "running"].includes(session.taskStatus) || session.queuedMessages?.some(message => ["queued", "paused", "editing"].includes(message.status))) continue;
+    if (search || sessionCompletionUnread(session) || ["queued", "running"].includes(session.taskStatus) || session.queuedMessages?.some(message => ["queued", "paused", "editing"].includes(message.status))) continue;
     const last = sessionLastMessageTime(session);
     if (!last) continue;
     const expires = last + hiddenSessionAge;
@@ -623,7 +631,9 @@ function renderSessions() {
     b.title = title;
     b.oncontextmenu = e => window.openSessionMenu?.(e, s, b);
     b.onkeydown = e => { if ((e.shiftKey && e.key === "F10") || e.key === "ContextMenu") window.openSessionMenu?.(e, s, b); };
-    b.append(node("strong", title));
+    const heading = node("strong", title);
+    if (sessionCompletionUnread(s)) heading.prepend(unreadDot());
+    b.append(heading);
     const meta = node("p");
     meta.append(
       node(
@@ -696,6 +706,7 @@ async function loadSession(session, {localOnly = false, refreshOnly = false, aut
     state.sessions = state.sessions.map(row => row.id === current.id ? current : row);
     renderSessions();
     renderChat();
+    if (current.lastCompletionAt) acknowledgeSessionCompletion(current);
   } finally {
     if (state.loadingSession === revision) state.loadingSession = null;
   }
@@ -1477,7 +1488,10 @@ window.addEventListener("beforeunload", () => {
 setInterval(refresh, 10000);
 setInterval(() => { if (!document.hidden) refreshRecentSessions(); }, 60000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) renderSessions();
+  if (!document.hidden) {
+    renderSessions();
+    refreshRecentSessions();
+  }
 });
 window.addEventListener("popstate", () => syncSessionRoute().catch(error => notice(error.message)));
 window.addEventListener("hashchange", () => syncSessionRoute().catch(error => notice(error.message)));
@@ -1804,7 +1818,7 @@ async function syncSessionRoute(force = false) {
   if (overview) {
     return refreshRecentSessions();
   }
-  if (route.recent) refreshRecentSessions();
+  refreshRecentSessions();
   const agent = state.agents.find(row => row.id === client);
   if (agent) return connectDevice(agent, {projectId:project, sessionId:session});
   if (client) notice("目标客户端已不可用");
@@ -1814,13 +1828,57 @@ function recentLocation(row) {
   const project = client?.services?.find(project => project.id === row.projectId && !project.archivedAt);
   return project ? {client, project} : null;
 }
+function unreadDot() {
+  const dot = node("span", undefined, "completion-dot");
+  dot.title = "有未读的任务结果";
+  dot.setAttribute("role", "img");
+  dot.setAttribute("aria-label", dot.title);
+  return dot;
+}
+function completionIdentity(client, project, session) {
+  return JSON.stringify([client, project, session]);
+}
+function sessionCompletionUnread(session) {
+  const key = completionIdentity(state.selected?.id, state.serviceId, session.id);
+  return (session.lastCompletionAt || 0) > Math.max(session.readCompletionAt || 0, state.completionReads?.get(key)?.at || 0);
+}
+function recentCompletionUnread(row) {
+  const key = completionIdentity(row.clientId, row.projectId, row.sessionId);
+  return (row.unreadCompletionAt || 0) > (state.completionReads?.get(key)?.at || 0);
+}
+async function acknowledgeSessionCompletion(session) {
+  const route = state.sessionRoute, account = state.user?.id;
+  if (!account || !route?.session || route.client !== state.selected?.id || route.project !== state.serviceId || route.session !== session.id ||
+      document.hidden || document.body.classList.contains("show-todos") || !$("chat-pane").getClientRects().length || !sessionCompletionUnread(session)) return;
+  const key = completionIdentity(route.client, route.project, session.id), reads = state.completionReads ||= new Map();
+  const entry = reads.get(key) || {at:0, pending:0}, completedAt = session.lastCompletionAt;
+  if (entry.pending >= completedAt) return;
+  entry.pending = completedAt;
+  reads.set(key, entry);
+  try {
+    const readAt = await rpc("sessions.mark-read", {serviceId:route.project, sessionId:session.id, body:completedAt});
+    if (state.completionReads !== reads || typeof readAt !== "number") return;
+    entry.at = Math.max(entry.at, readAt);
+    if (state.selected?.id === route.client && state.serviceId === route.project) {
+      const update = row => row.id === session.id ? {...row, readCompletionAt:Math.max(row.readCompletionAt || 0, readAt)} : row;
+      state.sessions = state.sessions.map(update);
+      if (state.session?.id === session.id) { state.session = update(state.session); cacheCurrentSession(); }
+      renderSessions();
+    }
+    renderRecentSessions();
+    await state.recent?.request;
+    if (state.completionReads === reads) refreshRecentSessions();
+  } catch {} finally {
+    if (entry.pending === completedAt) entry.pending = 0;
+  }
+}
 function renderRecentSessions() {
   const route = state.sessionRoute;
   if (!route?.recent) return;
   const feed = state.recent;
   const rows = (feed?.rows || []).map(row => ({row, location:recentLocation(row)})).filter(item => item.location);
   $("recent-status").textContent = feed?.status || (rows.length ? `${rows.length} 个会话 · 按回复时间排序` : "正在加载最新会话…");
-  const signature = JSON.stringify([state.selected?.id, state.serviceId, state.session?.id, rows.map(({row, location}) => [row, location.client.name, location.project.name, location.client.online])]);
+  const signature = JSON.stringify([state.selected?.id, state.serviceId, state.session?.id, rows.map(({row, location}) => [row, recentCompletionUnread(row), location.client.name, location.project.name, location.client.online])]);
   const list = $("recent-list");
   if (list.dataset.signature === signature) return;
   list.dataset.signature = signature;
@@ -1828,7 +1886,9 @@ function renderRecentSessions() {
     const card = node("a", undefined, "recent-card");
     card.href = sessionURL(client.id, project.id, row.sessionId, true).href;
     if (state.selected?.id === client.id && state.serviceId === project.id && state.session?.id === row.sessionId) card.setAttribute("aria-current", "true");
-    card.append(node("strong", row.title || "新会话"), node("small", `${client.name} / ${project.name}${client.online ? "" : " · 离线"}`), node("span", row.preview), node("small", new Date(row.replyAt).toLocaleString()));
+    const heading = node("strong", row.title || "新会话");
+    if (recentCompletionUnread(row)) heading.prepend(unreadDot());
+    card.append(heading, node("small", `${client.name} / ${project.name}${client.online ? "" : " · 离线"}`), node("span", row.preview), node("small", new Date(row.replyAt).toLocaleString()));
     card.onclick = event => {
       if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
@@ -1839,11 +1899,20 @@ function renderRecentSessions() {
 }
 async function refreshRecentSessions() {
   const route = state.sessionRoute, account = state.user?.id;
-  if (!route?.recent || !account || new URLSearchParams(location.search).get("view") === "todos") return;
+  if (!route || !account || route.view === "todo-session" || new URLSearchParams(location.search).get("view") === "todos") return;
   const feed = state.recent ||= {rows:WorkspaceCache.read("recent-sessions", [account]) || [], status:""};
   feed.request ||= api("/api/recent-sessions").then(data => {
     if (state.recent !== feed) return;
     const synced = new Set(data.synced);
+    const unread = new Set(data.unreadClients || []);
+    for (const client of state.agents) {
+      if (!synced.has(client.id) && state.unreadClients?.has(client.id)) unread.add(client.id);
+    }
+    if (unread.size !== state.unreadClients?.size || [...unread].some(id => !state.unreadClients.has(id))) {
+      state.unreadClients = unread;
+      WorkspaceCache.write("unread-clients", [account], [...unread]);
+      renderDevices();
+    }
     feed.rows = [...data.sessions, ...feed.rows.filter(row => !synced.has(row.clientId))]
       .filter(recentLocation).sort((first, second) => second.replyAt - first.replyAt || first.clientId.localeCompare(second.clientId) || first.sessionId.localeCompare(second.sessionId)).slice(0, 30);
     feed.status = data.missing.length ? `${data.missing.length} 台客户端未同步（离线、繁忙或需升级）` : feed.rows.length ? "" : "还没有会话收到回复";
@@ -1881,6 +1950,7 @@ async function pollSession() {
     state.sessions = state.sessions.map(row => row.id === session.id ? page.session : row);
     renderSessions();
     cursor = page.nextCursor || 0;
+    if (!cursor && page.session.lastCompletionAt) acknowledgeSessionCompletion(page.session);
   } while (cursor);
 }
 async function pollWorkspace() {
