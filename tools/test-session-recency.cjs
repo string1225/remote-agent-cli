@@ -22,7 +22,7 @@ const web = path.resolve(process.env.UI_WEB_ROOT || 'web');
         const file=path.join(web,name);
         return route.fulfill({contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':name.endsWith('.svg')?'image/svg+xml':'text/html',body:fs.readFileSync(file)});
       });
-      await page.goto('https://recency.test/');
+      await page.goto('https://recency.test/?client=client&project=project');
       await page.locator('#app').waitFor({state:'visible'});
       await page.evaluate(()=>{
         const now=Date.now(), day=86400000;

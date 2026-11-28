@@ -314,7 +314,8 @@
     if (page.hidden) return false;
     if (history.state?.todoEntry) { history.back(); return true; }
     const url = new URL(location.href);
-    url.searchParams.delete("view"); history.replaceState(null, "", url); syncPage();
+    url.searchParams.delete("view"); history.replaceState(null, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
     return true;
   };
   back.onclick = window.closeTodosPage;

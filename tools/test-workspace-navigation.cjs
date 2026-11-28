@@ -15,6 +15,7 @@ const root = path.resolve(process.env.NAVIGATION_ROOT || '.');
       const url = new URL(route.request().url()), relative = url.pathname.slice('/agents/'.length);
       if (relative === 'api/me') return route.fulfill({json:{id:'owner',username:'Fixture'}});
       if (relative === 'api/agents') { await catalog; return route.fulfill({json:await page.evaluate(() => fixture.agents)}); }
+      if (relative === 'api/recent-sessions') return route.fulfill({json:await page.evaluate(() => fixture.recent)});
       let file = path.join(root,'web',relative || 'index.html');
       if (!fs.existsSync(file)) return route.fulfill({status:404,body:'missing fixture asset'});
       let body = fs.readFileSync(file);
@@ -30,6 +31,11 @@ const root = path.resolve(process.env.NAVIGATION_ROOT || '.');
       const b = {id:'b',name:'Computer B',os:'linux',online:true,services:[project('p3','Project Three')]};
       const meta = agent => ({services:agent.services,providers:{codex:{available:true}},permissionMode:'full',backgroundRuns:true,attachments:false});
       window.fixture = {agents:[a,b],sockets:[],requests:[],pending:[],delay:true,session,entries,meta};
+      fixture.recent = {synced:['a','b'],missing:[],sessions:[
+        {clientId:'b',projectId:'p3',sessionId:'s3',title:'Latest reply',replyAt:3100,preview:'Newest text from Computer B'},
+        {clientId:'a',projectId:'p2',sessionId:'s2',title:'Another reply',replyAt:2100,preview:'Text from Project Two'},
+        {clientId:'a',projectId:'p1',sessionId:'s1',title:'Earlier reply',replyAt:1100,preview:'Text from Project One'},
+      ]};
       const prefix = 'remote-agent:workspace:v2:/agents/:';
       const write = (kind,scope,data) => localStorage.setItem(prefix+JSON.stringify([kind,...scope]),JSON.stringify({version:2,at:Date.now(),data}));
       write('agents',['owner'],new URL(location.href).searchParams.has('offline') ? [{...a,online:false},b] : [a,b]);
@@ -59,7 +65,7 @@ const root = path.resolve(process.env.NAVIGATION_ROOT || '.');
         close() { this.readyState=3;this.onclose?.(); }
       };
     });
-    await page.goto('https://workspace.test/agents/',{waitUntil:'domcontentloaded'});
+    await page.goto('https://workspace.test/agents/#client=a&project=p1&session=s1',{waitUntil:'domcontentloaded'});
     await page.waitForFunction(() => document.querySelector('#messages').textContent.includes('s1 message 34'));
     await page.evaluate(()=>{
       window.emptyRenders=[];
@@ -122,11 +128,44 @@ const root = path.resolve(process.env.NAVIGATION_ROOT || '.');
     assert.deepEqual(await page.evaluate(()=>emptyRenders),[],'switching among loaded views must never render an empty transcript');
     assert.deepEqual(errors,[]);
     // A refreshed online catalog reconnects even if startup used stale offline metadata.
-    await page.goto('https://workspace.test/agents/?offline=1',{waitUntil:'domcontentloaded'});
+    await page.goto('https://workspace.test/agents/?offline=1&client=a&project=p1&session=s1',{waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>fixture.sockets.length>0);
     assert((await page.locator('#messages').textContent()).includes('s1 message 34'),'an online catalog must reconnect a cached offline selection without losing history');
     assert.equal(await page.evaluate(()=>fixture.sockets.at(-1).client),'a');
     assert.deepEqual(errors,[]);
-    console.log('PASS: cached startup before catalog/relay, instant project/client switches, background reconciliation, late response isolation, latest-message scroll, reader position, disconnect drafts, full memory history, mobile/offline and stale offline recovery');
+    await page.setViewportSize({width:1360,height:850});
+    await page.goto('https://workspace.test/agents/');
+    await page.waitForFunction(() => document.querySelector('#messages').textContent.includes('s3 message 34'));
+    assert.equal(new URL(page.url()).search,'','default preview must not write a selection to the URL');
+    assert.equal(await page.locator('#recent-list .recent-card').count(),3);
+    assert.match(await page.locator('#recent-list .recent-card').first().textContent(),/Latest reply.*Computer B.*Newest text/);
+    await page.locator('#recent-list').getByRole('link',{name:/Another reply/}).click();
+    await page.waitForURL('**/agents/?client=a&project=p2&session=s2&view=recent');
+    await page.waitForFunction(() => document.querySelector('#messages').textContent.includes('s2 message 34'));
+    await page.evaluate(() => {
+      fixture.recent.missing = ['b']; fixture.recent.synced = ['a'];
+      fixture.recent.sessions = fixture.recent.sessions.filter(row => row.clientId === 'a');
+      fixture.recent.sessions.find(row => row.sessionId === 's1').replyAt = 4100;
+      return refreshRecentSessions();
+    });
+    assert.match(await page.locator('#recent-list .recent-card').first().textContent(),/Earlier reply/);
+    assert.match(await page.locator('#recent-status').textContent(),/1 台客户端未同步/);
+    assert.equal(await page.locator('#recent-list .recent-card').count(),3,'an unavailable client retains previously synced rows');
+    assert.match(await page.locator('#messages').textContent(),/s2 message 34/,'refresh must not replace the selected session');
+    await page.goBack();
+    await page.waitForFunction(() => document.querySelector('#messages').textContent.includes('s1 message 34'));
+    await page.goForward();
+    await page.waitForFunction(() => document.querySelector('#messages').textContent.includes('s2 message 34'));
+    await page.setViewportSize({width:390,height:844});
+    await page.evaluate(() => window.remoteAgentAndroidReopen());
+    assert(await page.locator('#recent-pane').isVisible());
+    assert(await page.locator('#chat-pane').isHidden());
+    assert.equal(new URL(page.url()).search,'');
+    await page.locator('#recent-list').getByRole('link',{name:/Latest reply/}).click();
+    await page.waitForURL('**/agents/?client=b&project=p3&session=s3&view=recent');
+    assert(await page.locator('#chat-pane').isVisible());
+    await page.goBack();
+    await page.locator('#recent-pane').waitFor({state:'visible'});
+    console.log('PASS: legacy deep links, cached startup and navigation, background reconciliation, drafts, offline recovery, cross-client latest replies, URL history and mobile reopen');
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

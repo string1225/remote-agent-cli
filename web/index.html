@@ -113,6 +113,7 @@
           <button id="ceo-open" class="ceo-button">◎ <strong>CEO</strong><span>全局助理</span></button>
           <button id="ceo-sayso" title="CEO 的 SaySo 讨论与 Action">SaySo ↗</button>
         </div>
+        <button id="recent-nav" class="text-button recent-nav" type="button">最新会话 · 全部客户端</button>
         <div class="device-tools">
           <span class="eyebrow"
             >客户端与项目 <small id="device-count">0</small></span
@@ -197,6 +198,15 @@
           <span class="live-dot"></span>会话保存在目标电脑
         </div>
       </section>
+      <section id="recent-pane" class="recent-pane" aria-labelledby="recent-title" hidden>
+        <header class="pane-heading recent-heading">
+          <button id="recent-devices" class="icon-button mobile-only" type="button" aria-label="打开客户端与项目">☰</button>
+          <div><p class="eyebrow">全部客户端与项目</p><h2 id="recent-title">最新会话</h2></div>
+          <button id="refresh-recent" class="icon-button" type="button" aria-label="刷新最新会话">↻</button>
+        </header>
+        <p id="recent-status" class="project-label" role="status"></p>
+        <div id="recent-list" class="conversation-list"></div>
+      </section>
       <div
         id="conversations-resizer"
         class="pane-resizer"
@@ -220,6 +230,7 @@
             <h1 id="chat-title">开始你的下一件事</h1>
             <p id="selected-name">连接设备，打开一个项目</p>
           </div>
+          <button id="recent-back" class="text-button" type="button" title="返回跨客户端列表">最新会话</button>
           <span id="connection-status" class="status neutral">未连接</span>
           <button
             id="open-conversations"

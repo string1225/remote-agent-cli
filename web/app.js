@@ -85,6 +85,8 @@ function signedOut() {
   saveCurrentDraft();
   window.platformSignedOut?.();
   state.user = null;
+  state.recent = null;
+  state.sessionRoute = null;
   disconnect();
   if (closeSayso) {
     closeSayso();
@@ -104,23 +106,11 @@ async function signedIn() {
   $("app").hidden = false;
   state.agents = WorkspaceCache.read("agents", [state.user.id]) || [];
   renderDevices();
-  const revision = state.navigationRevision;
-  const restore = () => {
-    const route = linkedSessionRoute();
-    if (route) {
-      const client = state.agents.find(a => a.id === route.get("client"));
-      return client && openWorkspace(client, route.get("project"), route.get("session"));
-    }
-    const saved = WorkspaceCache.read("selection", [state.user.id]);
-    const client = state.agents.find(a => a.id === saved?.client);
-    return client && openWorkspace(client, saved.project, saved.session);
-  };
-  // Paint the saved workspace while the catalog and relay load independently.
-  const restored = restore();
-  if (restored) restored.catch(error => notice(error.message));
+  const linked = linkedSessionRoute();
+  const restored = linked && state.agents.some(agent => agent.id === linked.get("client"));
+  if (restored) syncSessionRoute().catch(error => notice(error.message));
   await refresh();
-  if (!restored && revision === state.navigationRevision) await restore();
-  if (!restored && !state.serviceId && revision === state.navigationRevision && window.matchMedia("(max-width: 760px)").matches) await window.openCEO?.();
+  if (!restored && !state.sessionRoute) await syncSessionRoute();
 }
 async function refresh() {
   if ($("app").hidden) return;
@@ -133,7 +123,7 @@ async function refresh() {
     if (!account || state.user?.id !== account || $("app").hidden || revision !== (state.catalogRevision || 0)) return;
     state.agents = agents;
     WorkspaceCache.write("agents", [state.user.id], agents);
-    if (changed) renderDevices();
+    if (changed) { renderDevices(); renderRecentSessions(); }
     const selected = agents.find(agent => agent.id === state.selected?.id);
     if (selected?.online && !state.peer) {
       connectDevice(selected).catch(error => {
@@ -383,9 +373,13 @@ function receiveEvent(msg) {
           // Task output belongs to the client's persisted history. The browser
           // only handles RPC replies here and polls the currently viewed session.
 }
-async function openWorkspace(agent, projectId, sessionId) {
-  const ready = connectDevice(agent, {projectId, sessionId});
+async function openWorkspace(agent, projectId, sessionId, recent = false) {
+  if (closeSayso && !(await closeSayso())) return;
+  const url = sessionURL(agent.id, projectId, sessionId, recent);
+  if (url.href !== location.href) history.pushState(null, "", url);
   closeDrawers();
+  const ready = syncSessionRoute(true);
+  if (sessionId && state.selected?.id === agent.id && state.serviceId === projectId && state.session?.id === sessionId) scrollChatToLatest();
   return ready;
 }
 async function connectDevice(agent, selection = {}) {
@@ -480,7 +474,7 @@ async function selectProject(id, {localOnly = false, sessionId} = {}) {
   if (id === state.serviceId) {
     state.preferLatestWeb = !sessionId;
     const current = sessionId ? {id:sessionId} : latestWebSession();
-    if (current && current.id !== state.session?.id) await loadSession(current, {localOnly, automatic:!sessionId});
+    if (current && current.id !== state.session?.id) await loadSession(current, {localOnly, automatic:!sessionId, routed:!!sessionId});
     if (!localOnly && !sessionId) await refreshProjectView();
     return;
   }
@@ -508,7 +502,7 @@ async function selectProject(id, {localOnly = false, sessionId} = {}) {
   WorkspaceCache.write("selection", scope.slice(0, 1), {client:state.selected?.id, project:id});
   state.preferLatestWeb = !sessionId;
   const current = sessionId || latestWebSession()?.id;
-  if (current) await loadSession(state.sessions.find(s => s.id === current) || {id:current}, {localOnly:true, automatic:!sessionId});
+  if (current) await loadSession(state.sessions.find(s => s.id === current) || {id:current}, {localOnly:true, automatic:!sessionId, routed:!!sessionId});
   else { renderSessions(); renderChat(); }
   renderDevices();
   setRunning(state.running);
@@ -577,7 +571,6 @@ function sessionLastMessageTime(session) {
   const value = typeof raw === "string" && !Number.isFinite(Number(raw)) ? Date.parse(raw) : Number(raw);
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) renderSessions(); });
 function renderSessions() {
   const search = $("session-search").value.trim(), now = Date.now();
   const sessions = state.sessions.filter(s => !s.archivedAt && !s.deletedAt);
@@ -655,12 +648,13 @@ function renderSessions() {
   $("conversation-list").replaceChildren(fragment);
   window.renderArchivedSessions?.($("conversation-list"));
 }
-async function loadSession(session, {localOnly = false, refreshOnly = false, automatic = false} = {}) {
+async function loadSession(session, {localOnly = false, refreshOnly = false, automatic = false, routed = false} = {}) {
   if (closeSayso && !(await closeSayso())) return;
   state.mode = "web";
   const peer = state.peer, project = state.serviceId;
   if (!refreshOnly) {
     if (!automatic) state.preferLatestWeb = false;
+    if (!routed && state.sessionRoute && state.selected && project) recordSessionRoute(session.id, automatic);
     saveCurrentDraft();
     cacheCurrentSession();
     const cached = WorkspaceCache.read("history", draftContext(session.id));
@@ -679,6 +673,7 @@ async function loadSession(session, {localOnly = false, refreshOnly = false, aut
     restoreCurrentDraft();
     renderSessions();
     renderChat();
+    if (state.sessionRoute?.recent) renderRecentSessions();
     scrollChatToLatest();
   }
   const revision = refreshOnly ? state.readRevision : ++state.readRevision;
@@ -1181,6 +1176,9 @@ function openDrawer(id, opener) {
   pane.querySelector(".close-drawer").focus();
 }
 $("open-devices").onclick = () => openDrawer("devices-pane", $("open-devices"));
+$("recent-devices").onclick = () => openDrawer("devices-pane", $("recent-devices"));
+$("recent-nav").onclick = $("recent-back").onclick = () => openRecentHome().catch(error => notice(error.message));
+$("refresh-recent").onclick = () => refreshRecentSessions();
 $("open-conversations").onclick = () =>
   openDrawer("conversations-pane", $("open-conversations"));
 $("drawer-backdrop").onclick = closeDrawers;
@@ -1477,6 +1475,12 @@ window.addEventListener("beforeunload", () => {
   state.peer?.ws.close();
 });
 setInterval(refresh, 10000);
+setInterval(() => { if (!document.hidden) refreshRecentSessions(); }, 60000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) renderSessions();
+});
+window.addEventListener("popstate", () => syncSessionRoute().catch(error => notice(error.message)));
+window.addEventListener("hashchange", () => syncSessionRoute().catch(error => notice(error.message)));
 let workspacePoll;
 setInterval(() => pollWorkspace().catch(()=>{}), 4000);
 (async () => {
@@ -1740,17 +1744,125 @@ document.addEventListener("pointerdown", (event) => {
     closeDirectoryPicker();
 });
 
-async function openLinkedSession() {
-  const route = linkedSessionRoute();
-  if (!route || $("app").hidden) return;
-  const client = state.agents.find(a => a.id === route.get("client"));
-  if (!client) return;
-  return openWorkspace(client, route.get("project"), route.get("session"));
-}
 function linkedSessionRoute() {
   const query = new URLSearchParams(location.search);
   if (query.get("client")) return query;
   return location.hash.startsWith("#client=") ? new URLSearchParams(location.hash.slice(1)) : null;
+}
+function sessionURL(client, project, session, recent = false) {
+  const url = new URL(location.href);
+  url.hash = "";
+  for (const [key, value] of Object.entries({client, project, session})) {
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+  }
+  if (recent) url.searchParams.set("view", "recent");
+  else if (url.searchParams.get("view") === "recent") url.searchParams.delete("view");
+  return url;
+}
+function paintSessionRoute(route) {
+  state.sessionRoute = route;
+  $("app").classList.toggle("recent-mode", route.recent);
+  $("app").classList.toggle("recent-overview", route.overview);
+  $("recent-pane").hidden = !route.recent;
+  $("recent-back").hidden = route.view === "todo-session";
+  $("conversations-resizer").setAttribute("aria-controls", route.recent ? "recent-pane" : "conversations-pane");
+  renderRecentSessions();
+}
+function recordSessionRoute(session, automatic) {
+  const route = state.sessionRoute;
+  if (!route || route.view === "todo-session" || route.view === "todos") return;
+  if (automatic && (route.overview || route.client !== state.selected.id || route.project !== state.serviceId)) return;
+  if (route.client === state.selected.id && route.project === state.serviceId && route.session === session) return;
+  const url = sessionURL(state.selected.id, state.serviceId, session, route.recent);
+  history[automatic ? "replaceState" : "pushState"](null, "", url);
+  paintSessionRoute({...route, href:url.href, overview:false, client:state.selected.id, project:state.serviceId, session});
+}
+async function openRecentHome(replace = false) {
+  if (!state.user || (closeSayso && !(await closeSayso()))) return false;
+  const url = sessionURL();
+  url.searchParams.delete("view");
+  const fromTodos = new URLSearchParams(location.search).get("view") === "todos";
+  if (url.href !== location.href) history[replace ? "replaceState" : "pushState"](null, "", url);
+  closeDrawers();
+  const ready = syncSessionRoute(true);
+  if (fromTodos) window.dispatchEvent(new PopStateEvent("popstate"));
+  await ready;
+  return true;
+}
+window.remoteAgentAndroidReopen = () => openRecentHome(true).catch(error => notice(error.message));
+
+async function syncSessionRoute(force = false) {
+  if (!state.user || (!force && state.sessionRoute?.href === location.href)) return;
+  const linked = linkedSessionRoute(), view = new URLSearchParams(location.search).get("view");
+  if (view === "todos") return;
+  const client = linked?.get("client"), project = linked?.get("project"), session = linked?.get("session");
+  const overview = !client && view !== "todo-session";
+  const route = {href:location.href, view, client, project, session, overview, recent:overview || view === "recent"};
+  paintSessionRoute(route);
+  closeDrawers();
+  if (overview) {
+    return refreshRecentSessions();
+  }
+  if (route.recent) refreshRecentSessions();
+  const agent = state.agents.find(row => row.id === client);
+  if (agent) return connectDevice(agent, {projectId:project, sessionId:session});
+  if (client) notice("目标客户端已不可用");
+}
+function recentLocation(row) {
+  const client = state.agents.find(agent => agent.id === row.clientId);
+  const project = client?.services?.find(project => project.id === row.projectId && !project.archivedAt);
+  return project ? {client, project} : null;
+}
+function renderRecentSessions() {
+  const route = state.sessionRoute;
+  if (!route?.recent) return;
+  const feed = state.recent;
+  const rows = (feed?.rows || []).map(row => ({row, location:recentLocation(row)})).filter(item => item.location);
+  $("recent-status").textContent = feed?.status || (rows.length ? `${rows.length} 个会话 · 按回复时间排序` : "正在加载最新会话…");
+  const signature = JSON.stringify([state.selected?.id, state.serviceId, state.session?.id, rows.map(({row, location}) => [row, location.client.name, location.project.name, location.client.online])]);
+  const list = $("recent-list");
+  if (list.dataset.signature === signature) return;
+  list.dataset.signature = signature;
+  list.replaceChildren(...rows.map(({row, location:{client, project}}) => {
+    const card = node("a", undefined, "recent-card");
+    card.href = sessionURL(client.id, project.id, row.sessionId, true).href;
+    if (state.selected?.id === client.id && state.serviceId === project.id && state.session?.id === row.sessionId) card.setAttribute("aria-current", "true");
+    card.append(node("strong", row.title || "新会话"), node("small", `${client.name} / ${project.name}${client.online ? "" : " · 离线"}`), node("span", row.preview), node("small", new Date(row.replyAt).toLocaleString()));
+    card.onclick = event => {
+      if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      openWorkspace(client, project.id, row.sessionId, true).catch(error => notice(error.message));
+    };
+    return card;
+  }));
+}
+async function refreshRecentSessions() {
+  const route = state.sessionRoute, account = state.user?.id;
+  if (!route?.recent || !account || new URLSearchParams(location.search).get("view") === "todos") return;
+  const feed = state.recent ||= {rows:WorkspaceCache.read("recent-sessions", [account]) || [], status:""};
+  feed.request ||= api("/api/recent-sessions").then(data => {
+    if (state.recent !== feed) return;
+    const synced = new Set(data.synced);
+    feed.rows = [...data.sessions, ...feed.rows.filter(row => !synced.has(row.clientId))]
+      .filter(recentLocation).sort((first, second) => second.replyAt - first.replyAt || first.clientId.localeCompare(second.clientId) || first.sessionId.localeCompare(second.sessionId)).slice(0, 30);
+    feed.status = data.missing.length ? `${data.missing.length} 台客户端未同步（离线、繁忙或需升级）` : feed.rows.length ? "" : "还没有会话收到回复";
+    WorkspaceCache.write("recent-sessions", [account], feed.rows);
+  }).catch(() => { feed.status = "暂时无法刷新最新会话，显示已缓存数据"; }).finally(() => { feed.request = null; });
+  renderRecentSessions();
+  await feed.request;
+  if (state.recent !== feed) return;
+  renderRecentSessions();
+  if (state.sessionRoute !== route || route.href !== location.href || !route.overview || route.previewOpened || state.mode === "sayso") return;
+  const row = feed.rows.find(recentLocation);
+  if (!row) {
+    if (state.session) resetWorkspace();
+    return;
+  }
+  route.previewOpened = true;
+  const {client, project} = recentLocation(row);
+  try { await connectDevice(client, {projectId:project.id, sessionId:row.sessionId}); }
+  catch (error) { if (state.sessionRoute === route) notice(error.message); }
 }
 async function pollSession() {
   const session = state.session, peer = state.peer, revision = state.readRevision, project = state.serviceId;

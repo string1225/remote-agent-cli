@@ -66,6 +66,9 @@
   header.id = "phone-settings-entry"; header.type = "button"; header.innerHTML = icon;
   header.title = "手机设置"; header.setAttribute("aria-label", "手机设置"); header.onclick = openSettings;
   document.querySelector(".chat-header").append(header);
+  const recentSettings = header.cloneNode(true);
+  recentSettings.id = "recent-phone-settings"; recentSettings.onclick = openSettings;
+  $("recent-pane").querySelector(".recent-heading").append(recentSettings);
   const auth = node("button", "手机设置", "text-button phone-auth-settings"); auth.type = "button"; auth.onclick = openSettings;
   document.querySelector(".auth-card").append(auth);
   window.addEventListener("remote-agent-android-state", event => { host = event.detail; render(); });
@@ -83,6 +86,8 @@
     const menu = document.querySelector('.context-menu:not([hidden])');
     if (menu) { document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",bubbles:true})); return true; }
     if (document.querySelector(".drawer-open")) { closeDrawers(); return true; }
-    return window.closeTodosPage?.() || false;
+    if (window.closeTodosPage?.()) return true;
+    if (state.sessionRoute?.client) { openRecentHome(true).catch(error => notice(error.message)); return true; }
+    return false;
   };
 })();

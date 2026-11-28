@@ -26,6 +26,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
         const file = new URL(route.request().url()).pathname.slice(1) || 'index.html';
         if (file === 'api/me') return route.fulfill({json:{id:'phone-owner',username:'手机测试'}});
         if (file === 'api/agents') return route.fulfill({json:[]});
+        if (file === 'api/recent-sessions') return route.fulfill({json:{sessions:[],synced:[],missing:[]}});
         if (file === 'api/default-host') return route.fulfill({json:{}});
         if (file.startsWith('api/')) return route.fulfill({status:409,json:{error:'模拟环境'}});
         let body = fs.readFileSync(path.join('web',file));
@@ -35,14 +36,15 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       });
       await page.goto('https://phone.test/');
       await page.locator('#app').waitFor({state:'visible'});
-      const header = page.locator('.chat-header');
+      const header = page.locator('.recent-heading');
+      await header.waitFor({state:'visible'});
       if (process.env.UI_TEST_SCREENSHOT_DIR) {
         fs.mkdirSync(process.env.UI_TEST_SCREENSHOT_DIR,{recursive:true});
         await page.screenshot({path:path.join(process.env.UI_TEST_SCREENSHOT_DIR,`phone-workbench-${width}.png`)});
       }
       assert.equal((await header.boundingBox()).y,0,'workbench begins at the top without a second toolbar');
       assert.equal(await page.locator('#new-agent').isEnabled(),false);
-      const entry = page.getByRole('button',{name:'手机设置',exact:true}).filter({has:page.locator('svg')});
+      const entry = header.getByRole('button',{name:'手机设置',exact:true});
       const target = await entry.boundingBox();
       assert(target.width >= 48 && target.height >= 48,'phone settings have an Android-size touch target');
       await entry.click();
@@ -85,7 +87,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       assert.equal(await page.evaluate(()=>window.remoteAgentAndroidBack()),true);
       assert.equal(await dialog.isVisible(),false);
       if (width <= 760) {
-        await page.locator('#open-devices').click();
+        await page.locator('#recent-devices').click();
         await page.locator('#account-toggle').click();
         assert.equal(await page.evaluate(()=>window.remoteAgentAndroidBack()),true);
         assert.equal(await page.locator('#account-popover').isVisible(),false);

@@ -468,6 +468,25 @@ func (a *Agent) handle(p *peer, req protocol.Request, send func(protocol.Event) 
 			return
 		}
 		_ = send(protocol.Event{ID: req.ID, Type: "result", Data: page})
+	case "sessions.recent":
+		var excluded []string
+		if !p.accountTools || json.Unmarshal(req.Body, &excluded) != nil {
+			fail(errors.New("invalid account session request"))
+			return
+		}
+		projects := make(map[string]bool)
+		for _, project := range a.services() {
+			projects[project.ID] = true
+		}
+		for _, id := range excluded {
+			delete(projects, id)
+		}
+		rows, err := a.historyStore().recentSessions(p.ctx, projects)
+		if err != nil {
+			fail(err)
+			return
+		}
+		_ = send(protocol.Event{ID: req.ID, Type: "result", Data: rows})
 	case "sessions.get":
 		page, err := a.historyStore().readWindow(req.SessionID, req.Cursor, req.Before, req.Turns)
 		if err != nil {

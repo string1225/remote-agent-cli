@@ -10,7 +10,7 @@ function harness(pages){
   rpc:async(type,fields)=>{requests.push({type,...fields});return pages(fields)},
   loadSession:async(session,options={})=>{if(options.refreshOnly)return;state.session=session;state.readRevision++;if(!options.automatic)state.preferLatestWeb=false;},
   service:()=>state.services.find(s=>s.id===state.serviceId),Promise,Map};
- vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function latestWebSession('),source.indexOf('let sessionSignature;')),context);
+ vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function latestWebSession('),source.indexOf('let sessionSignature')),context);
  return {...context,cache,requests,key};
 }
 const im={id:'im',kind:'im',serviceId:'p',updatedAt:1000},old={id:'old-web',kind:'web',serviceId:'p',updatedAt:10},latest={id:'latest-web',kind:'web',serviceId:'p',updatedAt:30};

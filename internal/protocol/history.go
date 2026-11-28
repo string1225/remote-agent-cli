@@ -53,6 +53,27 @@ type ConversationPage struct {
 	NextCursor uint64         `json:"nextCursor"`
 }
 
+const RecentSessionLimit = 30
+
+type RecentSession struct {
+	ClientID  string `json:"clientId,omitempty"`
+	ProjectID string `json:"projectId"`
+	SessionID string `json:"sessionId"`
+	Title     string `json:"title"`
+	ReplyAt   int64  `json:"replyAt"`
+	Preview   string `json:"preview"`
+}
+
+func (s RecentSession) NewerThan(other RecentSession) bool {
+	if s.ReplyAt != other.ReplyAt {
+		return s.ReplyAt > other.ReplyAt
+	}
+	if s.ClientID != other.ClientID {
+		return s.ClientID < other.ClientID
+	}
+	return s.SessionID < other.SessionID
+}
+
 type HistoryPage struct {
 	Session     Conversation `json:"session"`
 	Entries     []ChatEntry  `json:"entries"`

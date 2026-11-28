@@ -33,6 +33,7 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity {
     static final String DEFAULT_SITE = "https://codex.sunny-string.cn/agents/";
     private static final int FILE_REQUEST = 11, AUDIO_REQUEST = 12;
+    private static boolean startedInProcess;
     private WebView web;
     private ProgressBar progress;
     private SharedPreferences preferences;
@@ -132,7 +133,9 @@ public final class MainActivity extends Activity {
         layout.addView(content, new LinearLayout.LayoutParams(-1, -1));
         setContentView(layout); applyTheme(preferences.getBoolean("darkTheme", true)); updater = new AppUpdater(this);
         if (android.os.Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
-        if (state == null || web.restoreState(state) == null) web.loadUrl(site);
+        boolean restore = startedInProcess && state != null;
+        startedInProcess = true;
+        if (!restore || web.restoreState(state) == null) web.loadUrl(site);
         if (preferences.getBoolean("autoUpdate", true)) updater.check(false);
     }
 
@@ -257,6 +260,12 @@ public final class MainActivity extends Activity {
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() { goBack(); }
     @Override protected void onSaveInstanceState(Bundle state) { web.saveState(state); super.onSaveInstanceState(state); }
+    @Override protected void onRestart() {
+        super.onRestart();
+        if (fileCallback == null && microphone == null && trusted(web.getUrl()) && web.getVisibility() == View.VISIBLE) {
+            web.evaluateJavascript("window.remoteAgentAndroidReopen?.()", null);
+        }
+    }
     @Override protected void onPause() { CookieManager.getInstance().flush(); super.onPause(); }
     @Override protected void onDestroy() { if (fileCallback != null) fileCallback.onReceiveValue(null); if (microphone != null) microphone.deny(); updater.close(); web.destroy(); super.onDestroy(); }
     void toast(String message) { runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }); }
