@@ -60,7 +60,7 @@ func TestRecentSessionsAcrossClientsAndAccounts(t *testing.T) {
 		{ProjectID: "project-b", SessionID: "another-project", ReplyAt: 20},
 		{ProjectID: "archive", SessionID: "archived", ReplyAt: 999},
 	})
-	go respond(secondSocket, nil, protocol.RecentSessionsOverview{HasUnread: true, Sessions: []protocol.RecentSession{
+	go respond(secondSocket, nil, protocol.RecentSessionsOverview{HasUnread: true, UnreadProjects: []string{"project-b", "project-a", "nonexistent", "project-a"}, Sessions: []protocol.RecentSession{
 		{ClientID: other.ID, ProjectID: "project-a", SessionID: "freshest", ReplyAt: 30, UnreadCompletionAt: 40},
 		{ProjectID: "nonexistent", SessionID: "unregistered", ReplyAt: 999},
 	}})
@@ -68,13 +68,17 @@ func TestRecentSessionsAcrossClientsAndAccounts(t *testing.T) {
 	<-done
 	<-done
 	var out struct {
-		Sessions      []protocol.RecentSession `json:"sessions"`
-		Synced        []string                 `json:"synced"`
-		Missing       []string                 `json:"missing"`
-		UnreadClients []string                 `json:"unreadClients"`
+		Sessions       []protocol.RecentSession `json:"sessions"`
+		Synced         []string                 `json:"synced"`
+		Missing        []string                 `json:"missing"`
+		UnreadClients  []string                 `json:"unreadClients"`
+		UnreadProjects map[string][]string      `json:"unreadProjects"`
 	}
 	if json.Unmarshal(response, &out) != nil || len(out.Sessions) != 3 || len(out.Synced) != 2 || !reflect.DeepEqual(out.Missing, []string{offline.ID}) || !slices.Equal(out.UnreadClients, []string{second.ID}) || out.Sessions[0].UnreadCompletionAt != 40 {
 		t.Fatalf("unexpected sync result: %s", response)
+	}
+	if !reflect.DeepEqual(out.UnreadProjects, map[string][]string{first.ID: {}, second.ID: {"project-a", "project-b"}}) {
+		t.Fatalf("unexpected unread project scope: %s", response)
 	}
 	for index, want := range []struct{ client, session string }{{second.ID, "freshest"}, {first.ID, "another-project"}, {first.ID, "first"}} {
 		if row := out.Sessions[index]; row.SessionID != want.session || row.ClientID != want.client {
@@ -93,7 +97,7 @@ func TestRecentSessionsFallsBackToLegacyClientHistory(t *testing.T) {
 	if _, err := f.db.SetProjectArchived(client.UserID, client.ID, "archived", true); err != nil {
 		t.Fatal(err)
 	}
-	answered := protocol.Conversation{ID: "answered", ServiceID: "project", Title: "Answered", UpdatedAt: 20}
+	answered := protocol.Conversation{ID: "answered", ServiceID: "project", Title: "Answered", UpdatedAt: 20, LastCompletionAt: 25}
 	pending := protocol.Conversation{ID: "pending", ServiceID: "project", UpdatedAt: 30}
 	type relayStep struct {
 		kind, project, session string
@@ -152,12 +156,13 @@ func TestRecentSessionsFallsBackToLegacyClientHistory(t *testing.T) {
 	response := f.request(owner, "GET", "/api/recent-sessions", nil, 200)
 	<-done
 	var result struct {
-		Sessions []protocol.RecentSession `json:"sessions"`
-		Synced   []string                 `json:"synced"`
-		Missing  []string                 `json:"missing"`
+		Sessions       []protocol.RecentSession `json:"sessions"`
+		Synced         []string                 `json:"synced"`
+		Missing        []string                 `json:"missing"`
+		UnreadProjects map[string][]string      `json:"unreadProjects"`
 	}
-	want := protocol.RecentSession{ClientID: client.ID, ProjectID: "project", SessionID: "answered", Title: "Answered", ReplyAt: 20, Preview: "Latest reply"}
-	if json.Unmarshal(response, &result) != nil || !slices.Equal(result.Sessions, []protocol.RecentSession{want}) || !slices.Equal(result.Synced, []string{client.ID}) || len(result.Missing) != 0 {
+	want := protocol.RecentSession{ClientID: client.ID, ProjectID: "project", SessionID: "answered", Title: "Answered", ReplyAt: 20, Preview: "Latest reply", UnreadCompletionAt: 25}
+	if json.Unmarshal(response, &result) != nil || !slices.Equal(result.Sessions, []protocol.RecentSession{want}) || !slices.Equal(result.Synced, []string{client.ID}) || len(result.Missing) != 0 || !slices.Equal(result.UnreadProjects[client.ID], []string{"project"}) {
 		t.Fatalf("unexpected legacy recent sessions: %s", response)
 	}
 }

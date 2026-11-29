@@ -88,6 +88,7 @@ function signedOut() {
   state.recent = null;
   state.sessionRoute = null;
   state.unreadClients = null;
+  state.unreadProjects = null;
   state.completionReads = null;
   disconnect();
   if (closeSayso) {
@@ -108,6 +109,7 @@ async function signedIn() {
   $("app").hidden = false;
   state.agents = WorkspaceCache.read("agents", [state.user.id]) || [];
   state.unreadClients = new Set(WorkspaceCache.read("unread-clients", [state.user.id]) || []);
+  state.unreadProjects = new Map(WorkspaceCache.read("unread-projects", [state.user.id]) || []);
   renderDevices();
   const linked = linkedSessionRoute();
   const restored = linked && state.agents.some(agent => agent.id === linked.get("client"));
@@ -199,7 +201,9 @@ function renderDevices() {
       button.title = project.workspace;
       const provider = node("span", project.provider === "qoder" ? "◇" : "◈", "project-provider");
       provider.title = project.provider === "qoder" ? "Qoder" : "Codex"; provider.setAttribute("aria-label", provider.title);
-      button.append(provider, node("span", project.name || folderName(project.workspace)));
+      button.append(provider);
+      if (state.unreadProjects?.get(a.id)?.includes(project.id)) button.append(unreadDot());
+      button.append(node("span", project.name || folderName(project.workspace)));
       button.onclick = async () => { try { await openWorkspace(a, project.id); } catch (e) { notice(e.message); } };
       const projectRow = node("div", undefined, "project-row");
       const settings = node("button", "⚙", "project-settings");
@@ -604,7 +608,7 @@ function renderSessions() {
       : older.size ? "最近7天没有新消息，旧会话可在下方展开。" : "还没有会话。\n点击右上角 ＋ 开始。"
     : "连接设备，选择项目，\n从一个新会话开始。";
   const signature = JSON.stringify([state.selected?.id,state.serviceId,state.mode,state.session?.id,state.sessions,service()?.channel]);
-  const visibilitySignature = JSON.stringify([signature, state.user?.id, search, [...older]]);
+  const visibilitySignature = JSON.stringify([signature, state.user?.id, search, [...older], sessions.filter(sessionCompletionUnread).map(session => session.id)]);
   if (visibilitySignature === sessionSignature) return;
   sessionSignature = visibilitySignature;
   const fragment = document.createDocumentFragment();
@@ -1905,14 +1909,23 @@ async function refreshRecentSessions() {
     if (state.recent !== feed) return;
     const synced = new Set(data.synced);
     const unread = new Set(data.unreadClients || []);
+    const unreadProjects = new Map();
     for (const client of state.agents) {
       if (!synced.has(client.id) && state.unreadClients?.has(client.id)) unread.add(client.id);
+      const projects = data.unreadProjects?.[client.id] ?? state.unreadProjects?.get(client.id);
+      if (projects?.length) unreadProjects.set(client.id, projects);
     }
-    if (unread.size !== state.unreadClients?.size || [...unread].some(id => !state.unreadClients.has(id))) {
+    const projectsChanged = JSON.stringify([...unreadProjects]) !== JSON.stringify([...(state.unreadProjects || [])]);
+    const clientsChanged = unread.size !== state.unreadClients?.size || [...unread].some(id => !state.unreadClients?.has(id));
+    if (clientsChanged) {
       state.unreadClients = unread;
       WorkspaceCache.write("unread-clients", [account], [...unread]);
-      renderDevices();
     }
+    if (projectsChanged) {
+      state.unreadProjects = unreadProjects;
+      WorkspaceCache.write("unread-projects", [account], [...unreadProjects]);
+    }
+    if (clientsChanged || projectsChanged) renderDevices();
     feed.rows = [...data.sessions, ...feed.rows.filter(row => !synced.has(row.clientId))]
       .filter(recentLocation).sort((first, second) => second.replyAt - first.replyAt || first.clientId.localeCompare(second.clientId) || first.sessionId.localeCompare(second.sessionId)).slice(0, 30);
     feed.status = data.missing.length ? `${data.missing.length} 台客户端未同步（离线、繁忙或需升级）` : feed.rows.length ? "" : "还没有会话收到回复";

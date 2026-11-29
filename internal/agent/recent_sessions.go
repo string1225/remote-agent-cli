@@ -20,7 +20,7 @@ func recentText(text string, limit int) string {
 
 func (h historyStore) recentSessions(ctx context.Context, projects map[string]bool) (protocol.RecentSessionsOverview, error) {
 	rows := make([]protocol.RecentSession, 0, protocol.RecentSessionLimit)
-	hasUnread := false
+	unreadProjects := make(map[string]bool)
 	err := h.transact(false, func(tx *bolt.Tx) error {
 		entries := tx.Bucket([]byte("entries"))
 		return tx.Bucket([]byte("sessions")).ForEach(func(id, raw []byte) error {
@@ -37,7 +37,7 @@ func (h historyStore) recentSessions(ctx context.Context, projects map[string]bo
 			var unreadAt int64
 			if session.LastCompletionAt > session.ReadCompletionAt {
 				unreadAt = session.LastCompletionAt
-				hasUnread = true
+				unreadProjects[session.ServiceID] = true
 			}
 			bucket := entries.Bucket(id)
 			if bucket == nil {
@@ -69,5 +69,10 @@ func (h historyStore) recentSessions(ctx context.Context, projects map[string]bo
 			return nil
 		})
 	})
-	return protocol.RecentSessionsOverview{Sessions: rows, HasUnread: hasUnread}, err
+	projectIDs := make([]string, 0, len(unreadProjects))
+	for id := range unreadProjects {
+		projectIDs = append(projectIDs, id)
+	}
+	sort.Strings(projectIDs)
+	return protocol.RecentSessionsOverview{Sessions: rows, HasUnread: len(projectIDs) > 0, UnreadProjects: projectIDs}, err
 }

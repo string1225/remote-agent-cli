@@ -70,8 +70,9 @@ type RecentSession struct {
 }
 
 type RecentSessionsOverview struct {
-	Sessions  []RecentSession `json:"sessions"`
-	HasUnread bool            `json:"hasUnread"`
+	Sessions       []RecentSession `json:"sessions"`
+	HasUnread      bool            `json:"hasUnread"`
+	UnreadProjects []string        `json:"unreadProjects"`
 }
 
 func (s RecentSession) NewerThan(other RecentSession) bool {

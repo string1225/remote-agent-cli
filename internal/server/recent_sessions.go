@@ -17,10 +17,11 @@ import (
 var errRecentSessionsUnsupported = errors.New("client does not support sessions.recent")
 
 type recentSessionsResult struct {
-	Sessions      []protocol.RecentSession `json:"sessions"`
-	Synced        []string                 `json:"synced"`
-	Missing       []string                 `json:"missing"`
-	UnreadClients []string                 `json:"unreadClients"`
+	Sessions       []protocol.RecentSession `json:"sessions"`
+	Synced         []string                 `json:"synced"`
+	Missing        []string                 `json:"missing"`
+	UnreadClients  []string                 `json:"unreadClients"`
+	UnreadProjects map[string][]string      `json:"unreadProjects"`
 }
 
 func (s *Server) recentSessions(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +58,7 @@ func (s *Server) recentSessions(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	workers.Wait()
-	result := recentSessionsResult{Sessions: []protocol.RecentSession{}, Synced: []string{}, Missing: []string{}, UnreadClients: []string{}}
+	result := recentSessionsResult{Sessions: []protocol.RecentSession{}, Synced: []string{}, Missing: []string{}, UnreadClients: []string{}, UnreadProjects: map[string][]string{}}
 	for index, client := range clients {
 		if results[index].Sessions != nil {
 			result.Synced = append(result.Synced, client.ID)
@@ -65,6 +66,7 @@ func (s *Server) recentSessions(w http.ResponseWriter, r *http.Request) {
 			if results[index].HasUnread {
 				result.UnreadClients = append(result.UnreadClients, client.ID)
 			}
+			result.UnreadProjects[client.ID] = results[index].UnreadProjects
 		} else if client.Enrolled {
 			result.Missing = append(result.Missing, client.ID)
 		}
@@ -113,19 +115,34 @@ func (s *Server) clientRecentSessions(ctx context.Context, userID string, client
 	}
 	filtered := rows[:0]
 	seen := make(map[string]bool)
+	unread := make(map[string]bool)
+	for _, id := range result.UnreadProjects {
+		if projects[id] {
+			unread[id] = true
+		}
+	}
 	for _, row := range rows {
 		if projects[row.ProjectID] && row.ReplyAt > 0 && row.SessionID != "" && !seen[row.SessionID] {
 			seen[row.SessionID] = true
 			row.ClientID = client.ID
 			filtered = append(filtered, row)
+			if result.UnreadProjects == nil && row.UnreadCompletionAt > 0 {
+				unread[row.ProjectID] = true
+			}
 		}
 	}
 	result.Sessions = filtered
+	result.HasUnread = len(unread) > 0 || (result.UnreadProjects == nil && result.HasUnread)
+	result.UnreadProjects = make([]string, 0, len(unread))
+	for id := range unread {
+		result.UnreadProjects = append(result.UnreadProjects, id)
+	}
+	sort.Strings(result.UnreadProjects)
 	return result
 }
 
 func (s *Server) legacyRecentSessions(ctx context.Context, client store.Agent, readClient func() (store.Agent, bool)) protocol.RecentSessionsOverview {
-	var result protocol.RecentSessionsOverview
+	result := protocol.RecentSessionsOverview{UnreadProjects: []string{}}
 	var candidates []protocol.Conversation
 	remaining := 2 * protocol.RecentSessionLimit
 	read := func(req protocol.Request, dst any) bool {
@@ -161,12 +178,16 @@ func (s *Server) legacyRecentSessions(ctx context.Context, client store.Agent, r
 		if result.Sessions == nil {
 			result.Sessions = []protocol.RecentSession{}
 		}
+		projectUnread := false
 		for _, session := range page.Sessions {
 			if session.ID == "" || session.ServiceID != project.ID || session.ArchivedAt != 0 || session.DeletedAt != 0 {
 				continue
 			}
-			result.HasUnread = result.HasUnread || session.LastCompletionAt > session.ReadCompletionAt
+			projectUnread = projectUnread || session.LastCompletionAt > session.ReadCompletionAt
 			candidates = append(candidates, session)
+		}
+		if projectUnread {
+			result.UnreadProjects = append(result.UnreadProjects, project.ID)
 		}
 	}
 	sort.SliceStable(candidates, func(left, right int) bool {

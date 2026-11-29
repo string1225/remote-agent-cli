@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,9 +61,29 @@ func TestRecentSessionsByAssistantReply(t *testing.T) {
 	for index := range protocol.RecentSessionLimit + 3 {
 		create("project-a", "More", 0, 0, assistant(int64(1000+index), "reply"))
 	}
+	if err := history.transact(true, func(tx *bolt.Tx) error {
+		session, err := sessionFrom(tx, older)
+		if err != nil {
+			return err
+		}
+		session.LastCompletionAt = 900
+		return saveSession(tx, session)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	overview, err = history.recentSessions(context.Background(), projects)
 	rows = overview.Sessions
 	if err != nil || len(rows) != protocol.RecentSessionLimit || rows[0].ReplyAt != 1032 || rows[len(rows)-1].ReplyAt != 1003 {
 		t.Fatalf("unexpected bounded results: %+v, %v", rows, err)
+	}
+	if !overview.HasUnread || !slices.Equal(overview.UnreadProjects, []string{"project-a"}) {
+		t.Fatalf("unread project outside the recent results was not reported: %+v", overview.UnreadProjects)
+	}
+	if _, err := history.markCompletionRead("project-a", older, 900); err != nil {
+		t.Fatal(err)
+	}
+	overview, err = history.recentSessions(context.Background(), projects)
+	if err != nil || overview.HasUnread || overview.UnreadProjects == nil || len(overview.UnreadProjects) != 0 {
+		t.Fatalf("expected an explicit empty unread snapshot: %+v, %v", overview.UnreadProjects, err)
 	}
 }
