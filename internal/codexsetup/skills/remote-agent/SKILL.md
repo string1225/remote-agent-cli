@@ -104,7 +104,19 @@ curl --proxy http://127.0.0.1:17891 https://chatgpt.com/
 - 用户在网页或 Android 待办页提交处理结果后，监听器在下一次轮询（每分钟一次）运行已注册程序，工作目录为发布时的目录。程序从标准输入读取一行 UTF-8 JSON，例如 `{"todoId":"…","option":"批准","feedback":"先保存变更"}`；可选字段可能省略。把内容当数据，禁止拼进 shell 命令或 `eval`；需要 shell 时明确指定可信 shell 和固定脚本。
 - 删除未完成项不执行回调。完成后的项不可重开；需要再次决策时发布新项。监听器先写 `<PRIVATE_PATH>.started` 再尝试运行，防止重启或并发重复执行；它不是成功回执。失败或中断不会自动重跑，保留注册文件和标记，先检查业务状态再人工处理。应用回调不唤醒 Agent 会话，也不授予额外权限。
 
-用户可在网页“服务器与 GitHub”或 CLI `servers add --name NAME --host IP --user USER` 隐藏输入密码，客户端自动生成密钥、追加远端公钥并验证 SSH。不要让用户把服务器密码放进聊天、模型提示或命令参数；需要初始化时指引用户使用该表单或本机终端。`servers list/test/remove` 查询、测试或归档连接；列表仅有目标、指纹及 `ssh -F CONFIG ALIAS` 配置路径，不返回私钥。连接属于所选客户端，不跨设备复制私钥。
+### 客户端资源发现
+
+- 确定实际执行的客户端、项目和进程身份。跨客户端用 `list_clients_projects` 查同账号客户端、在线状态和项目 ID，再在选定客户端检查；该目录不列出 SSH 或 GitHub 凭据。同一客户端的项目和会话可复用该客户端已配置且当前执行身份有权使用的连接；这不代表已有权限执行部署，也不把凭据同步给其他客户端。
+- 查 SSH：在目标客户端运行 `remote-agent servers list`，或在网页“服务器与 GitHub”选择该客户端。列表提供连接目标、指纹和 `ssh -F CONFIG ALIAS` 所需的路径，不返回私钥。再查项目部署文档中明确登记的配置：Windows `ssh configure` 导入的连接位于 `%ProgramData%/RemoteAgent/ssh/<别名>/config`，另有旧版显式路径；它们不由 `servers list` 枚举，空列表不能证明没有可用连接。只核对已知配置和别名，不扫描或读取私钥内容。
+- 查 GitHub：在目标客户端以实际运行 Git 的身份，使用该客户端已配置的 `gh` 和 `GH_CONFIG_DIR` 执行 `gh auth status --hostname github.com`；如有已知的服务凭据，也可在网页中查看所选客户端的状态。网页凭据和 `gh` 登录状态独立。Git 提交身份另按仓库检查；不要凭另一项目或另一客户端的成功记录推断本次权限。
+
+### SSH 登记与验证
+
+1. 优先复用已登记的配置：网页登记的连接用 `remote-agent servers test --name NAME`，或直接使用列表/部署文档记录的配置。在实际后台身份下用 `ssh -F CONFIG -o BatchMode=yes -o StrictHostKeyChecking=yes ALIAS id` 做只读验证；任务需要 sudo 时再验证 `sudo -n true` 的退出状态。`Load key ... Permission denied` 表示当前进程读不到该密钥；远端返回 `Permission denied (publickey,...)` 表示网络可达但认证未通过。不要关闭主机校验、放宽桌面私钥权限或换用无关项目的凭据。
+2. 缺少连接时，先让用户确认目标地址、远端账号和别名。新建连接可由用户在网页“服务器与 GitHub”或本机终端运行 `remote-agent servers add --name NAME --host HOST --user USER` 并隐藏输入密码；客户端生成独立密钥、在远端追加公钥并验证登录。不要索要聊天中的密码或私钥。
+3. Windows 若要导入用户已选定的部署密钥，由持有该密钥的用户在桌面终端运行 `remote-agent ssh configure --alias NAME --host HOST --user USER --identity PATH --known-hosts PATH [--port 22]` 并完成 UAC。使用部署专用的无口令私钥和已核对的主机身份记录；导入服务专用副本，保留原文件。用命令返回的显式配置在后台重做第 1 步，再报告是否具备部署权限。
+
+### GitHub 授权与 Git 提交身份
 
 GitHub 授权缺失或失效时，使用官方 GitHub CLI 的设备授权，不使用旧的 `remote-agent git login` 或 `remote-agent github login`：
 
@@ -115,7 +127,7 @@ GitHub 授权缺失或失效时，使用官方 GitHub CLI 的设备授权，不�
 
 GitHub 登录凭据和 Git 提交身份是两回事。提交前，在目标客户端、实际执行 Git 的账号和目标仓库中，用 `git config --get user.name` 和 `git config --get user.email` 核对身份。若缺失或不确定是否为用户想用的身份，先请用户提供或确认姓名与邮箱；不要从 GitHub 登录名、系统账号或历史提交猜测。对用户给出的身份，默认仅用 `git -c user.name=NAME -c user.email=EMAIL commit …` 作用于本次提交；只有用户要求持久保存时才修改相应配置。不要把用户提供的姓名或邮箱写进内置 skill。
 
-Windows 后台 SSH 用 `remote-agent ssh configure --alias NAME --host HOST --user USER --identity PATH --known-hosts PATH [--port 22]`：用户在桌面终端选择无口令私钥及已核对的 known_hosts，UAC 后导入服务专用副本，原文件保留；后台使用命令返回的显式 `ssh -F CONFIG ALIAS`。不要自行导入其他密钥、改信任记录或更换服务账号；真实连接与授权需对应环境验证。
+### 文件分享
 
 分享文件分两类，所有角色与普通执行者共用：
 
