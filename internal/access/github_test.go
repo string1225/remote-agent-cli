@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/string1225/remote-agent-cli/internal/gitauth"
 	"io"
 	"os"
@@ -20,7 +21,7 @@ func testManager(t *testing.T) (*Manager, context.CancelFunc) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := New(ctx, filepath.Join(base, "access"), gitauth.Manager{})
+	m, err := New(ctx, filepath.Join(base, "access"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestGitHubCancellationAndRestartAreExplicit(t *testing.T) {
 	if _, err := m.startGitHub(Request{}); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := New(context.Background(), m.root, gitauth.Manager{})
+	restarted, err := New(context.Background(), m.root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,4 +119,39 @@ func TestCredentialRequestsRejectUnknownFieldsWithoutEchoingSecrets(t *testing.T
 			t.Fatal("invalid request accepted or echoed")
 		}
 	}
+}
+
+func TestGitHubInstallFailureNeverStartsLogin(t *testing.T) {
+	m, _ := testManager(t)
+	m.installGH = func(context.Context) error { return errors.New("mock-sensitive-output") }
+	m.runGit = func(context.Context, gitauth.Request, io.Writer) error {
+		t.Error("login ran after failed install")
+		return nil
+	}
+	state, err := m.startGitHub(Request{Install: true})
+	if err != nil || state.Status != "failed" || state.Message != gitauth.ErrGHInstall.Error() || state.Code != "" {
+		t.Fatalf("expected a safe installation error, got %+v, %v", state, err)
+	}
+}
+
+func TestGitHubLoginStartsAfterInstalling(t *testing.T) {
+	m, _ := testManager(t)
+	installed := false
+	m.installGH = func(context.Context) error { installed = true; return nil }
+	m.runGit = func(ctx context.Context, request gitauth.Request, out io.Writer) error {
+		if !installed || request.Action != "login" {
+			t.Error("expected installation before device request")
+		}
+		_, _ = io.WriteString(out, "A1B2-C3D4")
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	state, err := m.startGitHub(Request{Install: true})
+	if err != nil || state.Status != "waiting" || state.Code != "A1B2-C3D4" {
+		t.Fatalf("expected a device code after installation, got %+v, %v", state, err)
+	}
+	if _, err = m.Call(context.Background(), json.RawMessage(`{"action":"github.cancel"}`)); err != nil {
+		t.Fatal(err)
+	}
+	waitGitHub(t, m, "cancelled")
 }

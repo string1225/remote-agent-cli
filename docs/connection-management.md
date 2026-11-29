@@ -32,11 +32,11 @@ gh auth status --hostname github.com
 
 保持 CLI 正在运行，由用户在 `https://github.com/login/device` 输入显示的设备码并确认。CLI 保存授权后才能重试 Git 操作。直连失败时可使用 `remote-agent web-proxy run`，仅对本次 `gh` 和 Git 进程设置代理。不读取、转发或要求用户提供 GitHub 密码或 Token。
 
-在网页“可用资源”点击“授权 GitHub”即可申请设备码，无需预填用户名。用户在 GitHub 选择账号并确认后，弹窗会自动显示授权完成和已授权账号。网页的客户端凭据管理使用 Git Credential Manager；它和官方 CLI 的登录状态独立。
+网页“可用资源”检查所选客户端能否运行官方 GitHub CLI。有可用的 `gh` 时点“授权 GitHub”，否则点“安装 GitHub CLI 并授权”。客户端校验官方发行包的固定 SHA-256 后，仅在客户端凭据目录安装二进制，不改系统 PATH。用户在 GitHub 选择账号并确认后，弹窗自动显示账号。Windows、macOS、Linux 的 amd64/arm64 支持自动安装；其他平台可手动安装。
 
-关闭网页不会取消既有网页凭据操作；重新打开页面可查看同一操作。每个客户端同时只允许一个网页凭据操作；再次发起会复用进行中的操作。可明确取消，过期或失败后重新发起。客户端重启会将未完成操作标记中断，保留原账号。状态文件只包含授权码、到期时间、状态及账号名，完成后清除设备码，不保存 GCM 原始输出。
+关闭网页不会取消安装或授权；重新打开页面可查看同一操作。每个客户端同时只允许一个 GitHub 授权操作，可取消，过期或失败后可重试。客户端重启会将未完成操作标记中断，保留原账号。状态文件只包含流程状态、设备码、到期时间及账号名，完成后清除设备码，不保存 `gh` 原始输出。
 
-Windows Token 存在原有 `git-auth` DPAPI 存储，后台 Git 自动使用该存储。macOS/Linux 使用当前运行用户已配置的 GCM 系统凭据存储；需安装 Git Credential Manager 并配置可用的系统存储/credential helper。GitHub 已不接受账号密码用于 Git HTTPS 推送。启用客户端 Web 代理时，授权使用经健康核验的当前代理地址；不开启时沿用正常网络配置。
+网页与后台 GitHub HTTPS 操作使用同一客户端的 `gh` 配置（配置目录下的 `access/gh-config`）。后台在系统 `gh` 之外也识别 `REMOTE_AGENT_GH_PATH` 指向的托管版本。现有 Windows GCM DPAPI 凭据保留为 Git 回退，不迁移到网页账号列表，也不是安装或授权的前置条件。启用客户端 Web 代理时，安装和授权使用经健康核验的当前代理地址；未启用时沿用正常网络配置。
 
 ## 权限及升级验证
 

@@ -13,14 +13,16 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       window.node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n};
       window.state={user:{id:'owner'},agents:[{id:'current',name:'测试电脑',online:true},{id:'old',name:'旧客户端',online:true}],selected:{id:'current'}};
       window.basePath='';window.openDeviceMenu=()=>$('device-menu').hidden=false;window.openProjectMenu=()=>{};window.closeDrawers=()=>{};
-      window.fixture={requests:[],servers:[],accounts:[],status:{},pendingAdd:null};
+      window.fixture={requests:[],servers:[],accounts:[],status:{},pendingAdd:null,ghAvailable:false};
       window.WebSocket=class {
         static OPEN=1;
         constructor(url){this.client=url.includes('/old/')?'old':'current';this.readyState=1;setTimeout(()=>this.onmessage?.({data:JSON.stringify({type:'ready',transport:'relay-v1'})}),2)}
         reply(request,data){setTimeout(()=>this.onmessage?.({data:JSON.stringify({type:'event',event:{id:request.id,type:'result',data}})}),2)}
         send(raw){const request=JSON.parse(raw).request;if(!request)return;fixture.requests.push(request);if(request.type==='authenticate'){this.reply(request,{credentialManagement:this.client!=='old'});return}
           const body=request.body;let result;
+          if(body.action==='github.start' && body.install){fixture.status={status:'installing',message:'正在下载、校验并安装 GitHub CLI'};this.reply(request,fixture.status);return}
           switch(body.action){
+            case 'github.tool':result={available:fixture.ghAvailable};break;
             case 'servers.list':result=fixture.servers;break;
             case 'servers.add':fixture.pendingAdd=()=>{const server={name:body.name,host:body.host,user:body.user,port:body.port,fingerprint:'SHA256:fixture',configPath:'C:/private/fixture/config'};fixture.servers=[server];this.reply(request,server)};return;
             case 'servers.test':result=fixture.servers[0];break;
@@ -49,7 +51,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     assert.equal(await page.evaluate(()=>Object.values(localStorage).some(v=>v.includes('mock-password'))),false);
     await page.evaluate(()=>fixture.pendingAdd());
     await page.waitForFunction(()=>$('access-servers').textContent.includes('SHA256:fixture'));
-    await page.locator('#access-github-form button').click();
+    await page.getByRole('button',{name:'安装 GitHub CLI 并授权'}).click();
+    await page.waitForFunction(()=>$('access-github-state').textContent.includes('正在下载'));
+    await page.evaluate(()=>{fixture.ghAvailable=true;fixture.status={status:'waiting',code:'ABCD-1234',expiresAt:Date.now()+900000}});
     await page.waitForFunction(()=>$('access-github-state').textContent.includes('ABCD-1234'));
     await page.locator('#access-dialog .icon-button').click();
     await page.getByRole('button',{name:'⌘ 可用资源'}).click();

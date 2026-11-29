@@ -14,6 +14,7 @@ import (
 )
 
 type GitHubState struct {
+	Provider  string   `json:"provider,omitempty"`
 	ID        string   `json:"id,omitempty"`
 	Status    string   `json:"status"`
 	URL       string   `json:"url,omitempty"`
@@ -43,6 +44,7 @@ func (w *codeWriter) Write(p []byte) (int, error) {
 	if code := deviceCode.FindString(w.raw); code != "" && w.m.github.ID == w.id && w.m.github.Code == "" {
 		w.m.github.Code = code
 		w.m.github.Status = "waiting"
+		w.m.github.ExpiresAt = time.Now().Add(15 * time.Minute).UnixMilli()
 		w.m.github.Message = "请在 GitHub 页面输入设备码并确认授权"
 		_ = w.m.saveGitHub()
 		if !w.notified {
@@ -66,9 +68,14 @@ func (m *Manager) startGitHub(r Request) (GitHubState, error) {
 		m.mu.Unlock()
 		return state, nil
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, 15*time.Minute)
+	ctx, cancel := context.WithCancel(m.ctx)
 	m.cancel = cancel
 	m.github = GitHubState{ID: store.Token(), Status: "starting", URL: "https://github.com/login/device", ExpiresAt: time.Now().Add(15 * time.Minute).UnixMilli(), Message: "正在申请 GitHub 设备码"}
+	if r.Install {
+		m.github.Status = "installing"
+		m.github.Message = "正在下载、校验并安装 GitHub CLI"
+	}
+	m.github.Provider = "gh"
 	if err := m.saveGitHub(); err != nil {
 		cancel()
 		m.cancel = nil
@@ -83,10 +90,26 @@ func (m *Manager) startGitHub(r Request) (GitHubState, error) {
 		defer close(finished)
 		defer cancel()
 		writer := &codeWriter{m: m, id: id, ready: ready}
-		err := m.runGit(ctx, request, writer)
+		var err error
+		if r.Install {
+			err = m.installGH(ctx)
+			if err == nil && ctx.Err() == nil {
+				m.mu.Lock()
+				m.github.Status = "starting"
+				m.github.Message = "GitHub CLI 已就绪，正在申请设备码"
+				_ = m.saveGitHub()
+				m.mu.Unlock()
+			}
+		}
+		authCtx, authCancel := context.WithTimeout(ctx, 15*time.Minute)
+		defer authCancel()
+		installFailed := err != nil
+		if err == nil {
+			err = m.runGit(authCtx, request, writer)
+		}
 		var accounts []string
 		if err == nil {
-			accounts, err = m.accounts(ctx)
+			accounts, err = m.accounts(authCtx)
 			if err == nil && len(accounts) == 0 {
 				err = errors.New("authorization not saved")
 			}
@@ -97,12 +120,14 @@ func (m *Manager) startGitHub(r Request) (GitHubState, error) {
 			return
 		}
 		m.cancel = nil
+		hadCode := m.github.Code != ""
 		m.github.Code = ""
+		m.github.ExpiresAt = 0
 		if err == nil {
 			m.github.Status = "authorized"
 			m.github.Message = "GitHub 授权已保存，可用于客户端后台任务"
 			m.github.Accounts = accounts
-		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		} else if errors.Is(authCtx.Err(), context.DeadlineExceeded) && hadCode {
 			m.github.Status = "expired"
 			m.github.Message = "设备码已过期，请重新发起授权"
 		} else if ctx.Err() != nil {
@@ -110,7 +135,18 @@ func (m *Manager) startGitHub(r Request) (GitHubState, error) {
 			m.github.Message = "授权已取消，原有账号保留"
 		} else {
 			m.github.Status = "failed"
-			m.github.Message = "GitHub 授权未保存，请检查 Git Credential Manager、网络或系统凭据存储后重试"
+			switch {
+			case errors.Is(err, gitauth.ErrGHMissing):
+				m.github.Message = gitauth.ErrGHMissing.Error()
+			case errors.Is(err, gitauth.ErrGHUnsupported):
+				m.github.Message = gitauth.ErrGHUnsupported.Error()
+			case installFailed:
+				m.github.Message = gitauth.ErrGHInstall.Error()
+			case !hadCode:
+				m.github.Message = "GitHub CLI 未能获取设备码，请检查客户端访问 GitHub 的网络或代理后重试"
+			default:
+				m.github.Message = "GitHub 授权没有完成或无法验证，请检查客户端网络和凭据存储后重试"
+			}
 		}
 		_ = m.saveGitHub()
 	}()
@@ -126,7 +162,10 @@ func (m *Manager) startGitHub(r Request) (GitHubState, error) {
 func (m *Manager) accounts(ctx context.Context) ([]string, error) {
 	var out boundedBuffer
 	if err := m.runGit(ctx, gitauth.Request{Action: "status"}, &out); err != nil {
-		return nil, errors.New("无法查询 GitHub 账号，请安装 Git Credential Manager 并检查系统凭据存储")
+		if errors.Is(err, gitauth.ErrGHMissing) {
+			return []string{}, nil
+		}
+		return nil, errors.New("无法查询 GitHub CLI 账号，请检查网络和客户端凭据存储")
 	}
 	accounts := []string{}
 	for _, line := range strings.Split(out.String(), "\n") {

@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"github.com/string1225/remote-agent-cli/internal/access"
 	"github.com/string1225/remote-agent-cli/internal/gitauth"
@@ -21,25 +22,56 @@ func (a *Agent) accessManager(ctx context.Context) (*access.Manager, error) {
 	}
 	a.accessOnce.Do(func() {
 		root := filepath.Join(filepath.Dir(a.Config.Path), "access")
-		a.access, a.accessErr = access.New(ctx, root, gitauth.Manager{Store: filepath.Join(filepath.Dir(a.Config.Path), "git-auth"), Env: os.Environ()})
+		a.access, a.accessErr = access.New(ctx, root)
 		if a.accessErr == nil {
-			a.access.SetGitRunner(func(ctx context.Context, r gitauth.Request, out io.Writer) error {
+			a.access.SetGitEnvironment(func(ctx context.Context) ([]string, error) {
 				env := os.Environ()
 				address, err := WebProxyAddress(a.Config.Path)
 				if err != nil {
-					return err
+					return nil, err
 				}
 				if address != "" {
 					if err = CheckWebProxy(ctx, a.Config, address); err != nil {
-						return err
+						return nil, err
 					}
 					env = append(env, "HTTP_PROXY=http://"+address, "HTTPS_PROXY=http://"+address)
 				}
-				return (gitauth.Manager{Store: filepath.Join(filepath.Dir(a.Config.Path), "git-auth"), Env: env}).Run(ctx, r, out)
+				return env, nil
 			})
 		}
 	})
 	return a.access, a.accessErr
+}
+
+func (a *Agent) setGitHubTaskEnvironment() func() {
+	if a.access == nil {
+		return func() {}
+	}
+	gh := gitauth.GH{Root: filepath.Join(filepath.Dir(a.Config.Path), "access")}
+	parameters := os.Getenv("GIT_CONFIG_PARAMETERS")
+	if runtime.GOOS == "windows" && os.Getenv("GCM_CREDENTIAL_STORE") == "dpapi" {
+		parameters += " 'credential.https://github.com.helper='" + gh.HelperParameter() + " 'credential.https://github.com.helper=manager'"
+	} else {
+		parameters += gh.HelperParameter()
+	}
+	restore := []func(){}
+	for key, value := range map[string]string{"GH_CONFIG_DIR": gh.Config(), "REMOTE_AGENT_GH_PATH": gh.Executable(), "GIT_CONFIG_PARAMETERS": strings.TrimSpace(parameters)} {
+		old, exists := os.LookupEnv(key)
+		if os.Setenv(key, value) == nil {
+			restore = append(restore, func() {
+				if exists {
+					_ = os.Setenv(key, old)
+				} else {
+					_ = os.Unsetenv(key)
+				}
+			})
+		}
+	}
+	return func() {
+		for _, undo := range restore {
+			undo()
+		}
+	}
 }
 func (a *Agent) handleAccess(p *peer, req protocol.Request, send func(protocol.Event) error) {
 	if p.accountTools {

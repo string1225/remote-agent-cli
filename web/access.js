@@ -22,11 +22,11 @@
     <p class="small muted">密码只用于首次登录，不会保存。客户端会生成 SSH 密钥、在服务器登记公钥并验证登录，保留原有授权。首次连接会记录主机指纹。</p>
     <button type="submit" class="primary">添加服务器并配置 SSH</button></form></section>
     <section aria-labelledby="access-github-title"><h3 id="access-github-title">GitHub 账号</h3><div id="access-github-accounts"></div>
-    <form id="access-github-form"><button type="submit" class="primary">授权 GitHub</button></form>
+    <p id="access-github-tool" class="small muted"></p><form id="access-github-form"><button type="submit" class="primary" disabled>授权 GitHub</button></form>
     <div id="access-github-state" role="status"></div><button id="access-github-cancel" type="button" class="secondary" hidden>取消本次授权</button>
     <p class="small muted">在 GitHub 页面登录并输入设备码，无需在这里填写 GitHub 密码。关闭此窗口后客户端会继续等待授权。</p></section></div>`;
   document.body.append(dialog);
-  let client, rpc, revision = 0, timer, ready = false;
+  let client, rpc, revision = 0, timer, ready = false, githubAvailable;
   class AccessRPC {
     constructor(id) { this.id = id; this.pending = new Map(); }
     async connect() {
@@ -87,22 +87,36 @@
     const host = $("access-github-accounts"); host.replaceChildren(); if (!accounts.length) host.append(node("p", "尚未授权 GitHub 账号。", "muted"));
     for (const username of accounts) { const row = node("p", undefined, "access-actions"), remove = node("button", "移除授权", "secondary"); remove.type = "button"; row.append(node("strong", username), remove); host.append(row); remove.onclick = async () => { if (!confirm(`移除 ${username} 在这个客户端保存的 GitHub 授权？`)) return; remove.disabled = true; try { await rpc.manage({action: "github.logout", username}); if (current(stamp)) await loadAccounts(stamp); } catch (e) { if (current(stamp)) message(e.message); } finally { remove.disabled = false; } }; }
   }
+  async function loadGitHub(stamp) {
+    const button = githubForm.querySelector("button"), note = $("access-github-tool");
+    try {
+      const result = await rpc.manage({action: "github.tool"}); if (!current(stamp)) return;
+      githubAvailable = result.available;
+      note.textContent = githubAvailable ? "客户端 GitHub CLI 已就绪。" : "客户端没有可用的 GitHub CLI。点击下方按钮即可下载、校验并安装。";
+      button.textContent = githubAvailable ? "授权 GitHub" : "安装 GitHub CLI 并授权";
+      button.disabled = false;
+      await loadAccounts(stamp);
+    } catch (e) {
+      if (current(stamp)) note.textContent = e.message.includes("未知的凭据管理操作") ? "请先升级客户端，以使用 GitHub CLI 安装和设备授权。" : e.message;
+    }
+  }
   function renderGitHub(status) {
     const host = $("access-github-state"); host.replaceChildren(node("p", status.status === "authorized" ? "GitHub 授权已完成。" : status.message || "可以发起新的设备授权。"));
     if (status.code) { const code = node("code", status.code, "access-device-code"), link = node("a", "打开 GitHub 授权页面", "secondary"); link.href = "https://github.com/login/device"; link.target = "_blank"; link.rel = "noopener noreferrer"; host.append(code, link, node("p", `设备码有效至 ${new Date(status.expiresAt).toLocaleTimeString()}`, "small muted")); }
-    const active = ["starting", "waiting"].includes(status.status); $("access-github-cancel").hidden = !active; githubForm.querySelector("button").disabled = active;
+    const active = ["installing", "starting", "waiting"].includes(status.status); $("access-github-cancel").hidden = !active; githubForm.querySelector("button").disabled = active || githubAvailable === undefined;
     return active;
   }
   async function watch(stamp) {
     clearTimeout(timer); if (!current(stamp) || !ready) return;
-    try { const status = await rpc.manage({action: "github.status"}); if (!current(stamp)) return; if (renderGitHub(status)) timer = setTimeout(() => watch(stamp), 2000); else if (status.status === "authorized") await loadAccounts(stamp); }
+    try { const status = await rpc.manage({action: "github.status"}); if (!current(stamp)) return; if (renderGitHub(status)) timer = setTimeout(() => watch(stamp), 2000); else await loadGitHub(stamp); }
     catch (e) { if (current(stamp)) { message(e.message); timer = setTimeout(() => watch(stamp), 3000); } }
   }
   async function selectClient() {
     const stamp = ++revision; ready = false; clearTimeout(timer); rpc?.close(); form.elements.password.value = ""; $("access-content").hidden = true;
+    githubAvailable = undefined; githubForm.querySelector("button").disabled = true; $("access-github-tool").textContent = "正在检查 GitHub CLI…"; $("access-github-state").replaceChildren(); $("access-github-accounts").replaceChildren(); $("access-github-cancel").hidden = true;
     client = state.agents.find(d => d.id === $("access-client").value); if (!client) { message("请先添加并连接一个客户端。"); return; } if (!client.online) { message("请等待所选客户端上线。"); return; }
     rpc = new AccessRPC(client.id); message("正在读取客户端的服务器与账号状态……");
-    try { const info = await rpc.call("authenticate"); if (!current(stamp)) return; if (!info.credentialManagement) { message(info.credentialManagementError || "请先升级所选客户端，以启用服务器与 GitHub 管理。"); return; } ready = true; $("access-content").hidden = false; message(""); const results = await Promise.allSettled([loadServers(stamp), loadAccounts(stamp), watch(stamp)]); if (current(stamp)) for (const result of results) if (result.status === "rejected") message(result.reason.message); }
+    try { const info = await rpc.call("authenticate"); if (!current(stamp)) return; if (!info.credentialManagement) { message(info.credentialManagementError || "请先升级所选客户端，以启用服务器与 GitHub 管理。"); return; } ready = true; $("access-content").hidden = false; message(""); await Promise.all([loadServers(stamp), watch(stamp)]); }
     catch (e) { if (current(stamp)) message(e.message); }
   }
   async function open(next = state.selected, fixed = false) {
@@ -117,7 +131,7 @@
     try { await rpc.manage(request); request.password = ""; if (current(stamp)) { message("服务器已添加，SSH 密钥登录验证通过。"); await loadServers(stamp); } }
     catch (e) { if (current(stamp)) message(e.message); } finally { request.password = ""; button.disabled = false; }
   };
-  githubForm.onsubmit = async event => { event.preventDefault(); if (!ready) return; const stamp = revision, button = githubForm.querySelector("button"); button.disabled = true; try { const status = await rpc.manage({action: "github.start"}); if (current(stamp)) { renderGitHub(status); watch(stamp); } } catch (e) { if (current(stamp)) { message(e.message); button.disabled = false; } } };
+  githubForm.onsubmit = async event => { event.preventDefault(); if (!ready || githubAvailable === undefined) return; const stamp = revision, button = githubForm.querySelector("button"); button.disabled = true; try { const status = await rpc.manage({action: "github.start", install: !githubAvailable}); if (current(stamp)) { renderGitHub(status); watch(stamp); } } catch (e) { if (current(stamp)) { message(e.message); button.disabled = false; } } };
   $("access-github-cancel").onclick = async () => { const stamp = revision; try { await rpc.manage({action: "github.cancel"}); if (current(stamp)) watch(stamp); } catch (e) { if (current(stamp)) message(e.message); } };
   $("access-client").onchange = selectClient; dialog.querySelector(".icon-button").onclick = () => dialog.close();
   dialog.addEventListener("close", () => { revision++; ready = false; clearTimeout(timer); rpc?.close(); form.elements.password.value = ""; $("access-github-state").replaceChildren(); });

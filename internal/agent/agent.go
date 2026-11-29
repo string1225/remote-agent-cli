@@ -103,6 +103,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	stopGitAuth := a.startGitAuth(ctx)
 	defer stopGitAuth()
+	restoreGitHubEnv := a.setGitHubTaskEnvironment()
+	defer restoreGitHubEnv()
 	stopWebProxy := a.startWebProxy(ctx)
 	defer stopWebProxy()
 	defer func() {

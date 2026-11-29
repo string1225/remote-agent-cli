@@ -23,41 +23,68 @@ type Request struct {
 	Password string `json:"password,omitempty"`
 	Username string `json:"username,omitempty"`
 	Force    bool   `json:"force,omitempty"`
+	Install  bool   `json:"install,omitempty"`
 }
 
 type Manager struct {
-	root   string
-	ctx    context.Context
-	mu     sync.Mutex
-	sshMu  sync.Mutex
-	github GitHubState
-	cancel context.CancelFunc
-	runGit func(context.Context, gitauth.Request, io.Writer) error
+	root      string
+	ctx       context.Context
+	mu        sync.Mutex
+	sshMu     sync.Mutex
+	github    GitHubState
+	cancel    context.CancelFunc
+	runGit    func(context.Context, gitauth.Request, io.Writer) error
+	installGH func(context.Context) error
+	gitEnv    func(context.Context) ([]string, error)
 }
 
-// SetGitRunner is only used during daemon initialization, before serving calls.
-func (m *Manager) SetGitRunner(run func(context.Context, gitauth.Request, io.Writer) error) {
-	m.runGit = run
+func (m *Manager) SetGitEnvironment(env func(context.Context) ([]string, error)) {
+	m.gitEnv = env
 }
 
-func New(ctx context.Context, root string, git gitauth.Manager) (*Manager, error) {
+func (m *Manager) githubCLI(ctx context.Context) (gitauth.GH, error) {
+	gh := gitauth.GH{Root: m.root}
+	if m.gitEnv == nil {
+		return gh, nil
+	}
+	var err error
+	gh.Env, err = m.gitEnv(ctx)
+	return gh, err
+}
+
+func New(ctx context.Context, root string) (*Manager, error) {
 	if !filepath.IsAbs(root) {
 		return nil, errors.New("credential directory must be absolute")
 	}
 	if err := secureDir(root); err != nil {
 		return nil, err
 	}
-	if git.Store != "" {
-		if err := secureDir(git.Store); err != nil {
-			return nil, err
-		}
+	if err := secureDir((gitauth.GH{Root: root}).Config()); err != nil {
+		return nil, err
 	}
-	m := &Manager{root: root, ctx: ctx, runGit: git.Run}
+	m := &Manager{root: root, ctx: ctx}
+	m.runGit = func(ctx context.Context, r gitauth.Request, out io.Writer) error {
+		gh, err := m.githubCLI(ctx)
+		if err != nil {
+			return err
+		}
+		return gh.Run(ctx, r, out)
+	}
+	m.installGH = func(ctx context.Context) error {
+		gh, err := m.githubCLI(ctx)
+		if err != nil {
+			return err
+		}
+		return gh.Install(ctx)
+	}
 	if raw, err := os.ReadFile(filepath.Join(root, "github.json")); err == nil {
 		if err = json.Unmarshal(raw, &m.github); err != nil {
 			return nil, errors.New("GitHub authorization state is damaged; original file retained")
 		}
-		if m.github.Status == "starting" || m.github.Status == "waiting" {
+		if m.github.Provider == "" && m.github.Status == "authorized" {
+			m.github = GitHubState{Message: "原有 Git 凭据保留；请通过 GitHub CLI 重新授权以在此处管理账号"}
+		}
+		if m.github.Status == "installing" || m.github.Status == "starting" || m.github.Status == "waiting" {
 			m.github.Status = "interrupted"
 			m.github.Code = ""
 			m.github.Message = "客户端已重启，请重新发起授权"
@@ -93,6 +120,9 @@ func (m *Manager) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 		return m.RemoveServer(r.Name)
 	case "github.start":
 		return m.startGitHub(r)
+	case "github.tool":
+		_, err := (gitauth.GH{Root: m.root}).Find(ctx)
+		return map[string]bool{"available": err == nil}, nil
 	case "github.status":
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -109,12 +139,17 @@ func (m *Manager) Call(ctx context.Context, raw json.RawMessage) (any, error) {
 	case "github.logout":
 		m.mu.Lock()
 		busy := m.cancel != nil
-		m.mu.Unlock()
 		if busy {
+			m.mu.Unlock()
 			return nil, errors.New("请先完成或取消正在进行的授权")
 		}
+		defer m.mu.Unlock()
 		if err := m.runGit(ctx, gitauth.Request{Action: "logout", Username: r.Username}, io.Discard); err != nil {
 			return nil, errors.New("移除 GitHub 授权失败")
+		}
+		m.github = GitHubState{}
+		if err := m.saveGitHub(); err != nil {
+			return nil, err
 		}
 		return true, nil
 	default:
