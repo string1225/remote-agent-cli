@@ -3,14 +3,18 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/string1225/remote-agent-cli/internal/protocol"
 	"github.com/string1225/remote-agent-cli/internal/store"
 )
+
+var errRecentSessionsUnsupported = errors.New("client does not support sessions.recent")
 
 type recentSessionsResult struct {
 	Sessions      []protocol.RecentSession `json:"sessions"`
@@ -87,10 +91,11 @@ func (s *Server) clientRecentSessions(ctx context.Context, userID string, client
 		_, ok := readClient()
 		return ok
 	})
-	if err != nil {
+	if errors.Is(err, errRecentSessionsUnsupported) {
+		result = s.legacyRecentSessions(ctx, client, readClient)
+	} else if err != nil {
 		return result
-	}
-	if json.Unmarshal(raw, &result) != nil {
+	} else if json.Unmarshal(raw, &result) != nil {
 		result = protocol.RecentSessionsOverview{}
 		_ = json.Unmarshal(raw, &result.Sessions)
 	}
@@ -117,4 +122,99 @@ func (s *Server) clientRecentSessions(ctx context.Context, userID string, client
 	}
 	result.Sessions = filtered
 	return result
+}
+
+func (s *Server) legacyRecentSessions(ctx context.Context, client store.Agent, readClient func() (store.Agent, bool)) protocol.RecentSessionsOverview {
+	var result protocol.RecentSessionsOverview
+	var candidates []protocol.Conversation
+	remaining := 2 * protocol.RecentSessionLimit
+	read := func(req protocol.Request, dst any) bool {
+		if remaining == 0 || ctx.Err() != nil {
+			return false
+		}
+		remaining--
+		check := func() bool {
+			current, ok := readClient()
+			if ok {
+				for _, project := range current.Services {
+					if project.ID == req.ServiceID && project.ArchivedAt == 0 {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		raw, err := s.relayRequest(ctx, client.ID, client.UserID, req, check, false)
+		return err == nil && json.Unmarshal(raw, dst) == nil
+	}
+	for _, project := range client.Services {
+		if remaining <= protocol.RecentSessionLimit || ctx.Err() != nil {
+			break
+		}
+		if project.ArchivedAt != 0 {
+			continue
+		}
+		var page protocol.ConversationPage
+		if !read(protocol.Request{Type: "sessions.list", ServiceID: project.ID}, &page) || page.Sessions == nil {
+			continue
+		}
+		if result.Sessions == nil {
+			result.Sessions = []protocol.RecentSession{}
+		}
+		for _, session := range page.Sessions {
+			if session.ID == "" || session.ServiceID != project.ID || session.ArchivedAt != 0 || session.DeletedAt != 0 {
+				continue
+			}
+			result.HasUnread = result.HasUnread || session.LastCompletionAt > session.ReadCompletionAt
+			candidates = append(candidates, session)
+		}
+	}
+	sort.SliceStable(candidates, func(left, right int) bool {
+		return candidates[left].UpdatedAt > candidates[right].UpdatedAt
+	})
+	historyRead := len(candidates) == 0
+	for _, session := range candidates[:min(len(candidates), protocol.RecentSessionLimit)] {
+		if remaining == 0 || ctx.Err() != nil {
+			break
+		}
+		req := protocol.Request{Type: "sessions.get", ServiceID: session.ServiceID, SessionID: session.ID, Turns: 2}
+		var latest protocol.ChatEntry
+		for range 3 {
+			var page protocol.HistoryPage
+			if !read(req, &page) || page.Session.ID != session.ID || page.Session.ServiceID != session.ServiceID || page.Session.ArchivedAt != 0 || page.Session.DeletedAt != 0 {
+				latest = protocol.ChatEntry{}
+				break
+			}
+			historyRead = true
+			for _, entry := range page.Entries {
+				if entry.Role == "assistant" && entry.CreatedAt > 0 && strings.TrimSpace(entry.Text) != "" && entry.Seq >= latest.Seq {
+					latest = entry
+				}
+			}
+			if page.NextCursor <= req.Cursor {
+				break
+			}
+			req.Cursor, req.Before = page.NextCursor, page.HistoryEnd
+		}
+		if latest.CreatedAt == 0 {
+			continue
+		}
+		row := protocol.RecentSession{ProjectID: session.ServiceID, SessionID: session.ID, Title: legacyRecentText(session.Title, 80), ReplyAt: latest.CreatedAt, Preview: legacyRecentText(latest.Text, 120)}
+		if session.LastCompletionAt > session.ReadCompletionAt {
+			row.UnreadCompletionAt = session.LastCompletionAt
+		}
+		result.Sessions = append(result.Sessions, row)
+	}
+	if !historyRead {
+		return protocol.RecentSessionsOverview{}
+	}
+	return result
+}
+
+func legacyRecentText(text string, limit int) string {
+	runes := []rune(strings.Join(strings.Fields(text), " "))
+	if len(runes) > limit {
+		return string(runes[:limit-1]) + "…"
+	}
+	return string(runes)
 }

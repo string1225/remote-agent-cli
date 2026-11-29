@@ -477,6 +477,9 @@ func (s *Server) relayRequest(parent context.Context, target, userID string, req
 				}
 				switch msg.Event.Type {
 				case "error":
+					if msg.Event.Error == "unknown request type" && req.Type == "sessions.recent" {
+						return nil, errRecentSessionsUnsupported
+					}
 					if msg.Event.Error == "unknown request type" && req.Type == "sessions.create-external" {
 						return nil, errors.New("目标客户端不支持外部创建会话，请先升级客户端后重试")
 					}

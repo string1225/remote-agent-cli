@@ -82,3 +82,82 @@ func TestRecentSessionsAcrossClientsAndAccounts(t *testing.T) {
 		}
 	}
 }
+
+func TestRecentSessionsFallsBackToLegacyClientHistory(t *testing.T) {
+	f := setupAt(t, "/agents")
+	owner := f.user("owner")
+	client, _, socket, _ := f.connectedDevice(owner)
+	if err := f.db.Heartbeat(client.ID, protocol.Signal{Services: []protocol.Service{{ID: "project"}, {ID: "archived"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.SetProjectArchived(client.UserID, client.ID, "archived", true); err != nil {
+		t.Fatal(err)
+	}
+	answered := protocol.Conversation{ID: "answered", ServiceID: "project", Title: "Answered", UpdatedAt: 20}
+	pending := protocol.Conversation{ID: "pending", ServiceID: "project", UpdatedAt: 30}
+	type relayStep struct {
+		kind, project, session string
+		cursor                 uint64
+		data                   any
+	}
+	steps := []relayStep{
+		{kind: "sessions.recent"},
+		{kind: "sessions.list", project: "project", data: protocol.ConversationPage{Sessions: []protocol.Conversation{answered, pending}}},
+		{kind: "sessions.get", project: "project", session: "pending", data: protocol.HistoryPage{Session: pending, Entries: []protocol.ChatEntry{{Seq: 1, Role: "user", Text: "No reply yet", CreatedAt: 30}}}},
+		{kind: "sessions.get", project: "project", session: "answered", data: protocol.HistoryPage{Session: answered, Entries: []protocol.ChatEntry{{Seq: 1, Role: "assistant", Text: "Older reply", CreatedAt: 10}}, NextCursor: 1, HistoryEnd: 3}},
+		{kind: "sessions.get", project: "project", session: "answered", cursor: 1, data: protocol.HistoryPage{Session: answered, Entries: []protocol.ChatEntry{{Seq: 2, Role: "assistant", Text: "Latest   reply", CreatedAt: 20}}}},
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = socket.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for _, step := range steps {
+			var open, message protocol.Signal
+			for {
+				if err := socket.ReadJSON(&open); err != nil {
+					t.Error(err)
+					return
+				}
+				if open.Type != "close" {
+					break
+				}
+			}
+			if open.Type != "open" || open.AccountTools != (step.kind == "sessions.recent") {
+				t.Errorf("unexpected peer: %+v", open)
+				return
+			}
+			if err := socket.WriteJSON(protocol.Signal{Type: "ready", PeerID: open.PeerID, Transport: protocol.RelayTransport}); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := socket.ReadJSON(&message); err != nil || message.Request == nil {
+				t.Errorf("expected request: %+v, %v", message, err)
+				return
+			}
+			req := message.Request
+			if req.Type != step.kind || req.ServiceID != step.project || req.SessionID != step.session || req.Cursor != step.cursor || (step.cursor > 0 && req.Before != 3) {
+				t.Errorf("unexpected request: %+v", req)
+				return
+			}
+			event := protocol.Event{ID: req.ID, Type: "result", Data: step.data}
+			if step.data == nil {
+				event.Type, event.Error = "error", "unknown request type"
+			}
+			if err := socket.WriteJSON(protocol.Signal{Type: "event", PeerID: open.PeerID, Event: &event}); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	response := f.request(owner, "GET", "/api/recent-sessions", nil, 200)
+	<-done
+	var result struct {
+		Sessions []protocol.RecentSession `json:"sessions"`
+		Synced   []string                 `json:"synced"`
+		Missing  []string                 `json:"missing"`
+	}
+	want := protocol.RecentSession{ClientID: client.ID, ProjectID: "project", SessionID: "answered", Title: "Answered", ReplyAt: 20, Preview: "Latest reply"}
+	if json.Unmarshal(response, &result) != nil || !slices.Equal(result.Sessions, []protocol.RecentSession{want}) || !slices.Equal(result.Synced, []string{client.ID}) || len(result.Missing) != 0 {
+		t.Fatalf("unexpected legacy recent sessions: %s", response)
+	}
+}
