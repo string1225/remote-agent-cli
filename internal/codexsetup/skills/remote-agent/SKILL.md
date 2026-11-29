@@ -106,6 +106,8 @@ curl --proxy http://127.0.0.1:17891 https://chatgpt.com/
 
 ### 客户端资源发现
 
+用户缺少 SSH 或 GitHub 资源、或询问如何配置时，优先引导用户在网页打开目标客户端的菜单 → “可用资源”，确认所选客户端后自行操作；不要在聊天中索取密码、Token 或私钥。完成后，在实际执行任务的客户端验证该资源再继续。
+
 - 确定实际执行的客户端、项目和进程身份。跨客户端用 `list_clients_projects` 查同账号客户端、在线状态和项目 ID，再在选定客户端检查；该目录不列出 SSH 或 GitHub 凭据。同一客户端的项目和会话可复用该客户端已配置且当前执行身份有权使用的连接；这不代表已有权限执行部署，也不把凭据同步给其他客户端。
 - 查 SSH：在目标客户端运行 `remote-agent servers list`，或从网页该客户端菜单打开“可用资源”。列表提供连接目标、指纹和 `ssh -F CONFIG ALIAS` 所需的路径，不返回私钥。再查项目部署文档中明确登记的配置和当前执行身份自己的 OpenSSH 别名（用 `ssh -G ALIAS` 核对实际主机、用户和密钥路径）：这些不会由 `servers list` 枚举；Windows `ssh configure` 导入的连接位于 `%ProgramData%/RemoteAgent/ssh/<别名>/config`。只核对已知配置和别名，不扫描或读取私钥内容。
 - 查 GitHub：在目标客户端以实际运行 Git 的身份，使用该客户端已配置的 `gh` 和 `GH_CONFIG_DIR` 执行 `gh auth status --hostname github.com`；如有已知的服务凭据，也可在网页中查看所选客户端的状态。网页凭据和 `gh` 登录状态独立。Git 提交身份另按仓库检查；不要凭另一项目或另一客户端的成功记录推断本次权限。
@@ -118,7 +120,9 @@ curl --proxy http://127.0.0.1:17891 https://chatgpt.com/
 
 ### GitHub 授权与 Git 提交身份
 
-GitHub 授权缺失或失效时，使用官方 GitHub CLI 的设备授权，不使用旧的 `remote-agent git login` 或 `remote-agent github login`：
+用户自行配置时，从目标客户端“可用资源”点击“授权 GitHub”，在 GitHub 页面输入弹窗显示的设备码并确认；回到弹窗检查是否自动显示“GitHub 授权已完成”和正确账号。这是客户端网页凭据，与本机 `gh` 登录状态分开；用实际 Git 操作验证访问权限。
+
+需要由 Agent 发起设备授权（例如网页入口不可用，或原操作明确需要 `gh`）时，使用官方 GitHub CLI，不使用旧的 `remote-agent git login` 或 `remote-agent github login`：
 
 1. 在实际执行 Git 操作的目标客户端，使用同一操作系统身份和 `gh` 配置（包括已设置的 `GH_CONFIG_DIR`）。服务账号不要用桌面账号代登录；多个客户端分别授权，不复制凭据。先运行 `gh auth status --hostname github.com` 检查现有登录。
 2. 需要登录时，在可保持运行的终端或 PTY 中运行 `gh auth login --hostname github.com --git-protocol https --web`。直连失败时可使用该客户端已获授权的临时 `remote-agent web-proxy run`，仅为本次 `gh` 和 Git 进程设置代理，不修改系统或全局 Git 配置；代理也须保持运行直到验证结束。
