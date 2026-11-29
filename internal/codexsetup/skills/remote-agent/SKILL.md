@@ -107,13 +107,13 @@ curl --proxy http://127.0.0.1:17891 https://chatgpt.com/
 ### 客户端资源发现
 
 - 确定实际执行的客户端、项目和进程身份。跨客户端用 `list_clients_projects` 查同账号客户端、在线状态和项目 ID，再在选定客户端检查；该目录不列出 SSH 或 GitHub 凭据。同一客户端的项目和会话可复用该客户端已配置且当前执行身份有权使用的连接；这不代表已有权限执行部署，也不把凭据同步给其他客户端。
-- 查 SSH：在目标客户端运行 `remote-agent servers list`，或在网页“服务器与 GitHub”选择该客户端。列表提供连接目标、指纹和 `ssh -F CONFIG ALIAS` 所需的路径，不返回私钥。再查项目部署文档中明确登记的配置：Windows `ssh configure` 导入的连接位于 `%ProgramData%/RemoteAgent/ssh/<别名>/config`，另有旧版显式路径；它们不由 `servers list` 枚举，空列表不能证明没有可用连接。只核对已知配置和别名，不扫描或读取私钥内容。
+- 查 SSH：在目标客户端运行 `remote-agent servers list`，或从网页该客户端菜单打开“可用资源”。列表提供连接目标、指纹和 `ssh -F CONFIG ALIAS` 所需的路径，不返回私钥。再查项目部署文档中明确登记的配置和当前执行身份自己的 OpenSSH 别名（用 `ssh -G ALIAS` 核对实际主机、用户和密钥路径）：这些不会由 `servers list` 枚举；Windows `ssh configure` 导入的连接位于 `%ProgramData%/RemoteAgent/ssh/<别名>/config`。只核对已知配置和别名，不扫描或读取私钥内容。
 - 查 GitHub：在目标客户端以实际运行 Git 的身份，使用该客户端已配置的 `gh` 和 `GH_CONFIG_DIR` 执行 `gh auth status --hostname github.com`；如有已知的服务凭据，也可在网页中查看所选客户端的状态。网页凭据和 `gh` 登录状态独立。Git 提交身份另按仓库检查；不要凭另一项目或另一客户端的成功记录推断本次权限。
 
 ### SSH 登记与验证
 
 1. 优先复用已登记的配置：网页登记的连接用 `remote-agent servers test --name NAME`，或直接使用列表/部署文档记录的配置。在实际后台身份下用 `ssh -F CONFIG -o BatchMode=yes -o StrictHostKeyChecking=yes ALIAS id` 做只读验证；任务需要 sudo 时再验证 `sudo -n true` 的退出状态。`Load key ... Permission denied` 表示当前进程读不到该密钥；远端返回 `Permission denied (publickey,...)` 表示网络可达但认证未通过。不要关闭主机校验、放宽桌面私钥权限或换用无关项目的凭据。
-2. 缺少连接时，先让用户确认目标地址、远端账号和别名。新建连接可由用户在网页“服务器与 GitHub”或本机终端运行 `remote-agent servers add --name NAME --host HOST --user USER` 并隐藏输入密码；客户端生成独立密钥、在远端追加公钥并验证登录。不要索要聊天中的密码或私钥。
+2. 缺少连接时，先让用户确认目标地址、远端账号和别名。新建连接可由用户在网页客户端“可用资源”填写服务器名称、IP、用户名和密码，或在本机终端运行 `remote-agent servers add --name NAME --host HOST --user USER` 并隐藏输入密码。密码仅用于初始化；客户端生成独立密钥、在远端追加公钥并验证登录。不要索要聊天中的密码或私钥。
 3. Windows 若要导入用户已选定的部署密钥，由持有该密钥的用户在桌面终端运行 `remote-agent ssh configure --alias NAME --host HOST --user USER --identity PATH --known-hosts PATH [--port 22]` 并完成 UAC。使用部署专用的无口令私钥和已核对的主机身份记录；导入服务专用副本，保留原文件。用命令返回的显式配置在后台重做第 1 步，再报告是否具备部署权限。
 
 ### GitHub 授权与 Git 提交身份

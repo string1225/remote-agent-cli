@@ -1,29 +1,28 @@
 /* Human credential setup uses a separate relay and never creates a chat turn. */
 (() => {
-  const entry = node("button", "服务器与 GitHub"); entry.type = "button"; entry.role = "menuitem";
+  const entry = node("button", "可用资源"); entry.type = "button"; entry.role = "menuitem";
   $("device-menu").insertBefore(entry, $("device-menu-delete"));
   let menuDevice;
   const originalDeviceMenu = window.openDeviceMenu, originalProjectMenu = window.openProjectMenu;
   window.openDeviceMenu = (...args) => { menuDevice = args[1]; entry.hidden = false; entry.disabled = !menuDevice.online; originalDeviceMenu(...args); };
   window.openProjectMenu = (...args) => { entry.hidden = true; originalProjectMenu(...args); };
-  const nav = node("button", "⌘ 服务器与 GitHub"); document.querySelector(".platform-nav").append(nav);
+  const nav = node("button", "⌘ 可用资源"); document.querySelector(".platform-nav").append(nav);
   const dialog = node("dialog"); dialog.id = "access-dialog";
   dialog.setAttribute("aria-labelledby", "access-title");
-  dialog.innerHTML = `<div class="dialog-head"><h2 id="access-title">服务器与 GitHub</h2><button type="button" class="icon-button" aria-label="关闭">×</button></div>
-    <label>执行客户端<select id="access-client"></select></label><p class="small muted">连接和授权保存在所选客户端，供它的后台任务使用。</p>
+  dialog.innerHTML = `<div class="dialog-head"><h2 id="access-title">客户端可用资源</h2><button type="button" class="icon-button" aria-label="关闭">×</button></div>
+    <label>执行客户端<select id="access-client"></select></label><p class="small muted">SSH 连接和 GitHub 授权属于此客户端，供它的各项目和会话使用，不会同步到其他客户端。</p>
     <p id="access-message" role="status"></p><div id="access-content" hidden>
     <section aria-labelledby="access-servers-title"><h3 id="access-servers-title">SSH 服务器</h3><div id="access-servers"></div>
     <form id="access-server-form" autocomplete="off"><div class="access-fields">
-    <label>连接别名（选填）<input name="name" placeholder="留空自动生成" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"></label>
+    <label>服务器名称<input name="name" placeholder="例如 deploy-139" required maxlength="64"></label>
     <label>服务器 IP<input name="host" placeholder="192.0.2.1" required maxlength="64"></label>
     <label>SSH 账号<input name="user" placeholder="root" required maxlength="64" autocomplete="off"></label>
     <label>端口<input name="port" type="number" min="1" max="65535" value="22" required></label>
     <label class="access-password">密码<input name="password" type="password" required maxlength="4096" autocomplete="new-password"></label></div>
-    <p class="small muted">密码仅用于本次初始化。客户端自动生成密钥、安装公钥并验证连接，保留原有授权。首次连接会记录主机指纹。</p>
+    <p class="small muted">密码只用于首次登录，不会保存。客户端会生成 SSH 密钥、在服务器登记公钥并验证登录，保留原有授权。首次连接会记录主机指纹。</p>
     <button type="submit" class="primary">添加服务器并配置 SSH</button></form></section>
     <section aria-labelledby="access-github-title"><h3 id="access-github-title">GitHub 账号</h3><div id="access-github-accounts"></div>
-    <form id="access-github-form"><label>GitHub 用户名（选填）<input name="username" maxlength="39" placeholder="留空后在 GitHub 页面选择账号" autocomplete="off"></label>
-    <button type="submit" class="primary">发起设备授权</button></form>
+    <form id="access-github-form"><button type="submit" class="primary">授权 GitHub</button></form>
     <div id="access-github-state" role="status"></div><button id="access-github-cancel" type="button" class="secondary" hidden>取消本次授权</button>
     <p class="small muted">在 GitHub 页面登录并输入设备码，无需在这里填写 GitHub 密码。关闭此窗口后客户端会继续等待授权。</p></section></div>`;
   document.body.append(dialog);
@@ -89,7 +88,7 @@
     for (const username of accounts) { const row = node("p", undefined, "access-actions"), remove = node("button", "移除授权", "secondary"); remove.type = "button"; row.append(node("strong", username), remove); host.append(row); remove.onclick = async () => { if (!confirm(`移除 ${username} 在这个客户端保存的 GitHub 授权？`)) return; remove.disabled = true; try { await rpc.manage({action: "github.logout", username}); if (current(stamp)) await loadAccounts(stamp); } catch (e) { if (current(stamp)) message(e.message); } finally { remove.disabled = false; } }; }
   }
   function renderGitHub(status) {
-    const host = $("access-github-state"); host.replaceChildren(node("p", status.message || "可以发起新的设备授权。"));
+    const host = $("access-github-state"); host.replaceChildren(node("p", status.status === "authorized" ? "GitHub 授权已完成。" : status.message || "可以发起新的设备授权。"));
     if (status.code) { const code = node("code", status.code, "access-device-code"), link = node("a", "打开 GitHub 授权页面", "secondary"); link.href = "https://github.com/login/device"; link.target = "_blank"; link.rel = "noopener noreferrer"; host.append(code, link, node("p", `设备码有效至 ${new Date(status.expiresAt).toLocaleTimeString()}`, "small muted")); }
     const active = ["starting", "waiting"].includes(status.status); $("access-github-cancel").hidden = !active; githubForm.querySelector("button").disabled = active;
     return active;
@@ -106,10 +105,10 @@
     try { const info = await rpc.call("authenticate"); if (!current(stamp)) return; if (!info.credentialManagement) { message(info.credentialManagementError || "请先升级所选客户端，以启用服务器与 GitHub 管理。"); return; } ready = true; $("access-content").hidden = false; message(""); const results = await Promise.allSettled([loadServers(stamp), loadAccounts(stamp), watch(stamp)]); if (current(stamp)) for (const result of results) if (result.status === "rejected") message(result.reason.message); }
     catch (e) { if (current(stamp)) message(e.message); }
   }
-  async function open(next = state.selected) {
+  async function open(next = state.selected, fixed = false) {
     if (!state.user) return; $("device-menu").hidden = true; closeDrawers();
     const select = $("access-client"); select.replaceChildren(...state.agents.map(d => { const option = node("option", `${d.name} · ${d.online ? "在线" : "离线"}`); option.value = d.id; return option; }));
-    if (next) select.value = next.id; if (!dialog.open) dialog.showModal(); await selectClient();
+    select.disabled = fixed; if (next) select.value = next.id; if (!dialog.open) dialog.showModal(); await selectClient();
   }
   form.onsubmit = async event => {
     event.preventDefault(); if (!ready) return; const stamp = revision, button = form.querySelector("button"); button.disabled = true;
@@ -118,10 +117,10 @@
     try { await rpc.manage(request); request.password = ""; if (current(stamp)) { message("服务器已添加，SSH 密钥登录验证通过。"); await loadServers(stamp); } }
     catch (e) { if (current(stamp)) message(e.message); } finally { request.password = ""; button.disabled = false; }
   };
-  githubForm.onsubmit = async event => { event.preventDefault(); if (!ready) return; const stamp = revision, button = githubForm.querySelector("button"); button.disabled = true; try { const status = await rpc.manage({action: "github.start", username: githubForm.elements.username.value.trim()}); if (current(stamp)) { renderGitHub(status); watch(stamp); } } catch (e) { if (current(stamp)) { message(e.message); button.disabled = false; } } };
+  githubForm.onsubmit = async event => { event.preventDefault(); if (!ready) return; const stamp = revision, button = githubForm.querySelector("button"); button.disabled = true; try { const status = await rpc.manage({action: "github.start"}); if (current(stamp)) { renderGitHub(status); watch(stamp); } } catch (e) { if (current(stamp)) { message(e.message); button.disabled = false; } } };
   $("access-github-cancel").onclick = async () => { const stamp = revision; try { await rpc.manage({action: "github.cancel"}); if (current(stamp)) watch(stamp); } catch (e) { if (current(stamp)) message(e.message); } };
   $("access-client").onchange = selectClient; dialog.querySelector(".icon-button").onclick = () => dialog.close();
   dialog.addEventListener("close", () => { revision++; ready = false; clearTimeout(timer); rpc?.close(); form.elements.password.value = ""; $("access-github-state").replaceChildren(); });
   const originalSignOut = window.platformSignedOut; window.platformSignedOut = () => { originalSignOut?.(); if (dialog.open) dialog.close(); form.reset(); githubForm.reset(); };
-  nav.onclick = () => open(); entry.onclick = () => open(menuDevice); window.openAccessSettings = open;
+  nav.onclick = () => open(); entry.onclick = () => open(menuDevice, true); window.openAccessSettings = open;
 })();

@@ -1,10 +1,10 @@
 # 服务器连接与 GitHub 授权
 
-网页左下角“服务器与 GitHub”或客户端菜单中的同名入口，先选择执行客户端。服务器记录、私钥和 GitHub Token 属于该客户端，供它的后台任务使用；它不是在手机上添加新的执行客户端。旧客户端须先更新业务 core，网页会按 `credentialManagement` 能力提示升级。
+在网页客户端菜单选择“可用资源”，打开该客户端的 SSH 和 GitHub 配置；从网页左下角的同名入口也可切换客户端。服务器记录、私钥和 GitHub Token 属于所选客户端，供它的项目和后台任务使用。旧客户端须先更新业务 core，网页会按 `credentialManagement` 能力提示升级。
 
 ## SSH 服务器
 
-网页只需输入 IP、SSH 用户和密码；连接别名可留空自动生成，端口默认 22。命令行默认隐藏输入密码：
+网页输入服务器名称（用于 SSH 别名）、IP、SSH 用户和密码，端口默认 22。命令行默认隐藏输入密码：
 
 ```powershell
 remote-agent servers add --name deploy-139 --host 139.224.12.141 --user junte
@@ -32,7 +32,7 @@ gh auth status --hostname github.com
 
 保持 CLI 正在运行，由用户在 `https://github.com/login/device` 输入显示的设备码并确认。CLI 保存授权后才能重试 Git 操作。直连失败时可使用 `remote-agent web-proxy run`，仅对本次 `gh` 和 Git 进程设置代理。不读取、转发或要求用户提供 GitHub 密码或 Token。
 
-网页固有的服务凭据管理仍使用 Git Credential Manager；它和官方 CLI 的登录状态独立。
+在网页“可用资源”点击“授权 GitHub”即可申请设备码，无需预填用户名。用户在 GitHub 选择账号并确认后，弹窗会自动显示授权完成和已授权账号。网页的客户端凭据管理使用 Git Credential Manager；它和官方 CLI 的登录状态独立。
 
 关闭网页不会取消既有网页凭据操作；重新打开页面可查看同一操作。每个客户端同时只允许一个网页凭据操作；再次发起会复用进行中的操作。可明确取消，过期或失败后重新发起。客户端重启会将未完成操作标记中断，保留原账号。状态文件只包含授权码、到期时间、状态及账号名，完成后清除设备码，不保存 GCM 原始输出。
 
