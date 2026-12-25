@@ -9,7 +9,7 @@ sequenceDiagram
     participant W as 网页
     participant S as 139 服务器
     participant A as 客户端 daemon
-    participant C as Codex / Qoder CLI
+    participant C as Codex / Qoder / AGY CLI
     A->>S: 已绑定设备凭证 + 持久 WebSocket
     A->>S: 20 秒心跳 + 项目目录
     W->>S: Cookie + 同源校验，选择客户端/项目
@@ -67,13 +67,13 @@ Windows MSI 1.1 使用固定 `cmd/agent-host`，业务 core 在 MSI seed 或受�
 
 项目移除先阻止该项目新任务并备份原配置；有渠道时需明确确认解绑。移除只改登记，不删除历史、录音或工作目录。客户端 OS 在创建时固定，兑换不匹配系统不消耗邀请；恢复凭证也不能更换系统。运行元数据上报 clientVersion/permissionMode/attachments 能力，网页以真实能力显示权限，并把 Session ID 放入标题说明；操作日志仅记录会话 ID、版本和脱敏错误，不记录正文或凭据。
 
-所有模型调用按会话隔离；同设备、同项目的不同 Web/IM 会话和 SaySo 分析可并发运行，同一原生会话仍顺序执行以保留上下文。取消只作用于指定任务，维护更新跟踪并等待全部任务；强制更新取消全部任务。按当前产品要求，Web、IM、SaySo 均完整授权：Codex `danger-full-access` / `approval_policy=never`，Qoder `bypass_permissions`。旧 allowWrite=false 配置读取时内存迁移为 full，项目注册仍检查允许目录；旧 Windows 文件系统 RX 授权须通过 connect 的管理员服务配置更新。MCP 注入仅当前进程生效，Windows npm `.cmd` 路径使用经过原生 PowerShell/shim 验证的参数编码。
+所有模型调用按会话隔离；同设备、同项目的不同 Web/IM 会话和 SaySo 分析可并发运行，同一原生会话仍顺序执行以保留上下文。取消只作用于指定任务，维护更新跟踪并等待全部任务；强制更新取消全部任务。按当前产品要求，Web、IM、SaySo 均完整授权：Codex `danger-full-access` / `approval_policy=never`，Qoder `bypass_permissions`，Antigravity (`agy`) `--no-server --input-format stream-json --output-format stream-json --dangerously-skip-permissions --disable-slash-commands`（通过 stdin NDJSON 传入提示词、`--conversation` 续办、临时 `--add-dir` + `--settings` 注入单次 `remote_agent` MCP，并在开启本机 `web-proxy` 且未覆盖代理环境变量时向 `agy` 子进程注入 `HTTP_PROXY`/`HTTPS_PROXY` 及 `NO_PROXY`）。旧 allowWrite=false 配置读取时内存迁移为 full，项目注册仍检查允许目录；旧 Windows 文件系统 RX 授权须通过 connect 的管理员服务配置更新。MCP 注入仅当前进程生效，Windows npm `.cmd` 路径使用经过原生 PowerShell/shim 验证的参数编码。
 
 SaySo 仅接受预定义的 state/settings/projects/sessions/actions/runs/audio 路径，禁止任意 URL/文件路径。录音仅用户主动在网页开始；按 16 KB 分片，经 139 转发至客户端，每段限 64 MiB。未完成上传在断连/重启后清理，页面提供备份；浏览器崩溃前尚未停止的录音不能保证恢复。Action 派发创建新 Web 会话，保留动作/讨论关联及取消入口。
 
 ## 身份、模型代理与部署
 
-本机 Web 代理与模型代理独立，默认关闭；`web-proxy on/off/status` 保存开关，daemon 每秒读取并应用，只绑定回环地址。Windows on 先核对本机健康端点的客户端 ID、验证 GitHub CONNECT，再私有备份并设置当前用户 WinINET 系统代理；off 先恢复原代理/PAC/自动检测，再关闭监听，外部修改予以保留。HTTP 及 CONNECT 按域名路由：GitHub/附件、ChatGPT、OpenAI、Google 主域及子域经鉴权 `/api/agent/web-proxy` WebSocket 到 139，其他请求由客户端直连。139 仅接受规则内 80/443，原 DNS 失败或返回 Fake-IP 时经固定公网解析器 IP 的 HTTPS 查询真实公网 IPv4，仍拒绝非公网地址并固定目标 IP；CONNECT 保持目标 TLS，中转失败不直连回退。旧开关原样保留，新设置优先。Codex 安装/更新/setup 安装不含凭证的 skill。详见 [Web 代理说明](web-proxy.md)。
+本机 Web 代理与模型代理独立，默认关闭；`web-proxy on/off/status` 保存开关，daemon 每秒读取并应用，只绑定回环地址。Windows on 先核对本机健康端点的客户端 ID、验证 GitHub CONNECT，再私有备份并设置当前用户 WinINET 系统代理；off 先恢复原代理/PAC/自动检测，再关闭监听，外部修改予以保留。HTTP 及 CONNECT 按域名路由：GitHub/附件、ChatGPT、OpenAI、Google 及 Antigravity (`agy`) 相关主域、子域与官方更新主机经鉴权 `/api/agent/web-proxy` WebSocket 到 139，其他请求由客户端直连。139 仅接受规则内 80/443，原 DNS 失败或返回 Fake-IP 时经固定公网解析器 IP 的 HTTPS 查询真实公网 IPv4，仍拒绝非公网地址并固定目标 IP；CONNECT 保持目标 TLS，中转失败不直连回退。旧开关原样保留，新设置优先。Codex 安装/更新/setup 安装不含凭证的 skill。详见 [Web 代理说明](web-proxy.md)。
 
 仅管理员创建平台账号，bcrypt 密码，30 天 HttpOnly 登录 Cookie，同源写请求。用户名 Unicode 归一比较并保持稳定账号 ID；改名/改密码撤销已有会话。账号停用阻止设备、绑定、模型与工具访问，不能移除最后一名有效管理员。
 

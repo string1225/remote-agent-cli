@@ -22,7 +22,7 @@ func TestMissingCodexProjectProvidesInstallGuidanceWithoutChangingConfig(t *test
 }
 
 func TestUnavailableRunnerProvidesProviderSpecificGuidance(t *testing.T) {
-	for _, test := range []struct{ provider, guidance string }{{"codex", "remote-agent codex setup"}, {"qoder", "Qoder CLI"}} {
+	for _, test := range []struct{ provider, guidance string }{{"codex", "remote-agent codex setup"}, {"qoder", "Qoder CLI"}, {"agy", "Antigravity CLI (agy)"}} {
 		err := runProcess(context.Background(), Provider{}, protocol.Service{Provider: test.provider}, "fixture", true, nil, "fixture")
 		if err == nil || !strings.Contains(err.Error(), test.guidance) || !strings.Contains(err.Error(), "目标客户端") {
 			t.Fatalf("%s: %v", test.provider, err)

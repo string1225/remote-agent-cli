@@ -156,6 +156,11 @@ function isProjectArchived(agentId, project) {
   const catalog = state.agents.find(a => a.id === agentId)?.services?.find(s => s.id === project.id);
   return !!(catalog ? catalog.archivedAt : project.archivedAt);
 }
+function providerMeta(name) {
+  if (name === "qoder") return { icon: "◇", label: "Qoder" };
+  if (name === "agy") return { icon: "✦", label: "Antigravity" };
+  return { icon: "◈", label: "Codex" };
+}
 function renderDevices() {
   window.renderHierarchy?.();
   $("device-count").textContent = state.agents.length;
@@ -199,8 +204,9 @@ function renderDevices() {
       if (project.scope || isProjectArchived(a.id, project)) continue;
       const button = node("button", undefined, "project-button" + (selected && state.serviceId === project.id ? " active" : ""));
       button.title = project.workspace;
-      const provider = node("span", project.provider === "qoder" ? "◇" : "◈", "project-provider");
-      provider.title = project.provider === "qoder" ? "Qoder" : "Codex"; provider.setAttribute("aria-label", provider.title);
+      const meta = providerMeta(project.provider);
+      const provider = node("span", meta.icon, "project-provider");
+      provider.title = meta.label; provider.setAttribute("aria-label", provider.title);
       button.append(provider);
       if (state.unreadProjects?.get(a.id)?.includes(project.id)) button.append(unreadDot());
       button.append(node("span", project.name || folderName(project.workspace)));
@@ -841,6 +847,21 @@ function codexFailureFromStderr(stderr) {
   }
   return failedTurn || lastError || cliError;
 }
+function agyFailureFromStderr(stderr) {
+  const clean = text => {
+    const message = text.trim().replace(/\b(?:Bearer|Basic)\s+[a-z0-9+/_=.-]{8,}|\b(?:sk-|ra_codex_|AIza)[a-z0-9_-]{12,}/gi, "[凭据已隐藏]");
+    return message.length > 1800 ? message.slice(0, 1800) + "…" : message;
+  };
+  let lastLine = "", explicitError = "";
+  for (const raw of stderr.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const match = /^(?:error|fatal):\s*(.+)/i.exec(line);
+    if (match) explicitError = clean(match[1]);
+    lastLine = clean(line);
+  }
+  return explicitError || lastLine;
+}
 function turnTimingText(timing) {
   if (!timing?.completedAt) return "";
   const completed = new Date(timing.completedAt).toLocaleString("zh-CN", {
@@ -887,7 +908,8 @@ function renderChat() {
     return;
   }
   const groups = [], timings = new Map();
-  const codexStderr = (state.session.provider || service()?.provider) === "codex" ? new Map() : null;
+  const activeProvider = state.session.provider || service()?.provider;
+  const turnStderr = activeProvider === "codex" || activeProvider === "agy" ? new Map() : null;
   for (const e of state.entries) {
     // Use persisted timestamps so each turn keeps its own completion metadata
     // through polling, pagination and cached-history reloads.
@@ -902,9 +924,9 @@ function renderChat() {
       groups.push({key:`report/${e.report.id}`,role:"assistant",kind:"report",text:e.text,tools:"",report:e.report});
       continue;
     }
-    if (codexStderr && e.role === "system" && e.kind === "stderr" && e.turnId) {
-      const tail = (codexStderr.get(e.turnId) || "") + e.text;
-      codexStderr.set(e.turnId, tail.slice(-128 * 1024));
+    if (turnStderr && e.role === "system" && e.kind === "stderr" && e.turnId) {
+      const tail = (turnStderr.get(e.turnId) || "") + e.text;
+      turnStderr.set(e.turnId, tail.slice(-128 * 1024));
       continue;
     }
     if (e.role === "system" && !["tool", "error"].includes(e.kind)) continue;
@@ -935,8 +957,8 @@ function renderChat() {
   const keep = new Set();
   for (const g of groups) {
     if (g.role === "system" && g.kind === "error" && /^exit status (?:-?\d+|0x[\da-f]+)$/i.test(g.text.trim())) {
-      const stderr = codexStderr?.get(g.turnId);
-      if (stderr) g.text = codexFailureFromStderr(stderr) || g.text;
+      const stderr = turnStderr?.get(g.turnId);
+      if (stderr) g.text = (activeProvider === "agy" ? agyFailureFromStderr(stderr) : codexFailureFromStderr(stderr)) || g.text;
     }
     if (!g.text.trim() && !g.tools.trim()) continue;
     keep.add(g.key);
@@ -1240,10 +1262,12 @@ function codexInstallCommand(action, server = location.origin + basePath) {
 }
 function showProviderSetup(provider = "codex") {
   const codex = provider === "codex";
-  $("provider-setup-title").textContent = codex ? "安装 Codex 环境" : "安装 Qoder CLI";
+  const agy = provider === "agy";
+  $("provider-setup-title").textContent = codex ? "安装 Codex 环境" : agy ? "安装 Antigravity CLI (agy)" : "安装 Qoder CLI";
   $("provider-setup-target").textContent = "请在目标客户端「" + (state.selected?.name || "当前设备") + "」所属用户的终端执行，不是在服务器或当前浏览器所在电脑上执行。";
   $("provider-setup-codex").hidden = !codex;
-  $("provider-setup-qoder").hidden = codex;
+  $("provider-setup-qoder").hidden = codex || agy;
+  $("provider-setup-agy").hidden = !agy;
   $("provider-setup-command").value = "remote-agent codex setup";
   $("provider-setup-install").textContent = codexInstallCommand("install");
   $("provider-setup-dialog").showModal();
@@ -1270,7 +1294,7 @@ $("provider-install-guide").onclick = () => showProviderSetup("codex");
 function showService() {
   const select = $("provider-select");
   select.replaceChildren();
-  for (const name of ["codex", "qoder"]) {
+  for (const name of ["codex", "qoder", "agy"]) {
     const p = state.providers[name],
       o = new Option(
         name + (p?.available ? " · 已检测到" : " · 未安装（可选）"),
@@ -1282,8 +1306,8 @@ function showService() {
   select.selectedIndex = [...select.options].findIndex((o) => !o.disabled);
   $("provider-info").textContent =
     select.selectedIndex < 0
-      ? "设备连接正常，但尚未检测到可用的 CLI。请先按下方步骤安装 Codex，或安装并登录 Qoder CLI。"
-      : "选择本次需要的 Agent，另一种无需安装。";
+      ? "设备连接正常，但尚未检测到可用的 CLI。请先按下方步骤安装 Codex，或安装并登录 Qoder / Antigravity (agy) CLI。"
+      : "选择本次需要的 Agent，其他无需安装。";
   $("provider-install-help").hidden = !!state.providers.codex?.available;
   $("roots-info").textContent = "允许的根目录：" + state.roots.join("、");
   $("service-submit").disabled = select.selectedIndex < 0;

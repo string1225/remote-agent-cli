@@ -167,6 +167,6 @@ func runWebProxy(args []string) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	fmt.Printf("Web 代理：http://%s；GitHub/ChatGPT/OpenAI/Google 经 %s 中转，其他请求直连；Ctrl+C 停止。\n", listener.Addr(), cfg.Server)
+	fmt.Printf("Web 代理：http://%s；GitHub/ChatGPT/OpenAI/Google/Antigravity 经 %s 中转，其他请求直连；Ctrl+C 停止。\n", listener.Addr(), cfg.Server)
 	return agent.ServeWebProxy(ctx, cfg, listener)
 }

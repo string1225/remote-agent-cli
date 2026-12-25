@@ -115,12 +115,15 @@ func (a *Agent) resolveAssistant(account string, ref protocol.AssistantRef) (pro
 			return out, nil
 		}
 	}
-	provider := "codex"
-	if !a.Providers[provider].Available {
-		provider = "qoder"
+	provider := ""
+	for _, candidate := range []string{"codex", "qoder", "agy"} {
+		if a.Providers[candidate].Available {
+			provider = candidate
+			break
+		}
 	}
-	if !a.Providers[provider].Available {
-		return out, errors.New("目标客户端需要安装 Codex 或 Qoder CLI")
+	if provider == "" {
+		return out, errors.New("目标客户端需要安装 Codex、Qoder 或 Antigravity (agy) CLI")
 	}
 	name := map[string]string{"account": "CEO", "client": "客户端管家", "project": "项目管家"}[ref.Scope]
 	workspace := filepath.Join(filepath.Dir(a.Config.Path), "workspaces", ref.Scope+"-"+store.Hash(account)[:12])

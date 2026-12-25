@@ -10,7 +10,7 @@ import (
 )
 
 func TestSaysoProjectMigrationAndActionCreatesIndependentWebSession(t *testing.T) {
-	for _, provider := range []string{"codex", "qoder"} {
+	for _, provider := range []string{"codex", "qoder", "agy"} {
 		t.Run(provider, func(t *testing.T) { verifySaysoProjectAction(t, provider) })
 	}
 }
@@ -39,8 +39,8 @@ func verifySaysoProjectAction(t *testing.T, provider string) {
 		if service.ID != "demo" || !write {
 			t.Error("action changed project/permissions")
 		}
-		if provider == "qoder" && service.Model != "" {
-			t.Error("Codex execution model leaked into Qoder project")
+		if provider != "codex" && service.Model != "" {
+			t.Errorf("Codex execution model leaked into %s project", provider)
 		}
 		close(started)
 		select {

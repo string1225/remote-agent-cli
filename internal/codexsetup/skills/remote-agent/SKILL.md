@@ -5,7 +5,7 @@ description: 使用本机 Remote Agent 客户端查询设备与项目、创建�
 
 # Remote Agent 客户端
 
-Remote Agent 是本机常驻客户端，属于一个平台账号，管理多个“工作目录 + Codex/Qoder 执行器”项目。工作台、Web/IM 会话和 SaySo 共享项目身份。这里的 `code` 指 Qoder。
+Remote Agent 是本机常驻客户端，属于一个平台账号，管理多个“工作目录 + Codex/Qoder/Antigravity (agy) 执行器”项目。工作台、Web/IM 会话和 SaySo 共享项目身份。这里的 `code` 指 Qoder。
 
 ## 本机其他 Agent 的接入
 
@@ -27,7 +27,7 @@ Windows 安装/配置时仅给本技能目录授予 RemoteAgent 服务的更新�
 
 ## 任务与跨设备协作
 
-工作台启动的 Codex/Qoder 进程会注入 `remote_agent` MCP，初始化说明提供真实客户端、项目、会话、入口、父会话和经本地配置核实的角色。CEO（scope=account）、客户端管家（client）、项目管家（project）都是会话管理员，负责理解目标、拆题、调度和验收汇总。预计5步以内可以完成的工作，默认在管理会话直接完成，不另建执行 session；超过5步的工程、调研、测试和部署交给原项目普通执行 session。按实际工作步骤估计，不按工具调用次数计，也不把复杂工程合为一步；执行中发现超出5步时，带上已完成动作和证据交给同 topic 执行 session 接续，避免重复操作。步数不扩大授权，仍按原项目验证、提交和发布规则执行。scope 为空的普通执行 session 直接完成获授权的任务，不继承5步派工界限或强制派生要求，避免无限派生。
+工作台启动的 Codex/Qoder/Antigravity (agy) 进程会注入 `remote_agent` MCP，初始化说明提供真实客户端、项目、会话、入口、父会话和经本地配置核实的角色。CEO（scope=account）、客户端管家（client）、项目管家（project）都是会话管理员，负责理解目标、拆题、调度和验收汇总。预计5步以内可以完成的工作，默认在管理会话直接完成，不另建执行 session；超过5步的工程、调研、测试和部署交给原项目普通执行 session。按实际工作步骤估计，不按工具调用次数计，也不把复杂工程合为一步；执行中发现超出5步时，带上已完成动作和证据交给同 topic 执行 session 接续，避免重复操作。步数不扩大授权，仍按原项目验证、提交和发布规则执行。scope 为空的普通执行 session 直接完成获授权的任务，不继承5步派工界限或强制派生要求，避免无限派生。
 
 需要派工时，管理角色先用 `list_execution_topics` 恢复当前管理会话的持久 topic→clientId/projectId/sessionId/taskId 映射。同一 topic/方向在原执行 session 续办并复用原生上下文；不同 topic 新建。`start_web_session` 明确传 topic 和原普通项目 ID，保存映射并订阅持久关键事件。派工确认后结束管理轮次，等待原 session 的事件唤醒，不循环 read_session/wait_session，不每分钟转述无变化状态。执行者忙碌时不并行接手或覆盖；离线、删除、失败或目标冲突保留映射。查询只用于排查、用户主动问状态或恢复。旧子会话用 `list_child_sessions` 分页核对元数据，再用 `bind_execution_topic` 登记；新版启动会恢复订阅并回填已有终态，不读取无关正文。旧端未升级时如实说明尚不能回调，等待正常空闲更新。
 
@@ -70,7 +70,7 @@ CLI 同样经 139：`remote-agent assistants` 查询目录；`remote-agent work 
 
 ## Web 代理与 139 分流
 
-Web 代理**默认关闭**，与模型代理分别配置。GitHub、ChatGPT、OpenAI 和 Google 经 139 中转，其他请求由客户端直接放行。仅在用户要求或已授权的流程需要时开启：
+Web 代理**默认关闭**，与模型代理分别配置。GitHub、ChatGPT、OpenAI、Google 和 Antigravity (agy) 经 139 中转，其他请求由客户端直接放行。仅在用户要求或已授权的流程需要时开启：
 
 ```text
 remote-agent web-proxy status
@@ -90,7 +90,7 @@ curl --proxy http://127.0.0.1:17891 https://api.github.com/
 curl --proxy http://127.0.0.1:17891 https://chatgpt.com/
 ```
 
-支持普通 HTTP 转发和 HTTPS CONNECT：`github.com`、`githubusercontent.com`、`githubassets.com`、`chatgpt.com`、`openai.com`、`google.com` 及其子域的 80/443 经已绑定站点的鉴权 WebSocket 到 139，其他目标由本机直接连接，不去 139，也不计入每设备 32 条的中转额度。重定向后按新目标重新选择路由。中转失败报错，不回退直连；其他目标不依赖 139 在线。139 遇 Fake-IP DNS 会使用固定公网解析器的 HTTPS 查询并继续拒绝非公网地址。CONNECT 中目标 TLS/WSS 透传，由应用正常校验证书，不要关闭证书验证。旧 `.github-proxy.json` 开关保留，新 `.web-proxy.json` 优先。按用户要求使用 `on/off` 同步系统和 Git 代理，不额外改环境变量或证书验证。
+支持普通 HTTP 转发和 HTTPS CONNECT：`github.com`、`githubusercontent.com`、`githubassets.com`、`chatgpt.com`、`openai.com`、`google.com`、`antigravity.google`、`googleapis.com`、`googleusercontent.com`、`gstatic.com`、`pki.goog`、`gvt1.com`、`gvt2.com` 及其子域，以及 `auth.cloud.google`、`antigravity-cli-auto-updater-974169037036.us-central1.run.app`、`antigravity-hub-auto-updater-974169037036.us-central1.run.app`、`us-central1-apt.pkg.dev` 的 80/443 经已绑定站点的鉴权 WebSocket 到 139，其他目标由本机直接连接，不去 139，也不计入每设备 32 条的中转额度。重定向后按新目标重新选择路由。中转失败报错，不回退直连；其他目标不依赖 139 在线。139 遇 Fake-IP DNS 会使用固定公网解析器的 HTTPS 查询并继续拒绝非公网地址。CONNECT 中目标 TLS/WSS 透传，由应用正常校验证书，不要关闭证书验证。旧 `.github-proxy.json` 开关保留，新 `.web-proxy.json` 优先。按用户要求使用 `on/off` 同步系统和 Git 代理，不额外改环境变量或证书验证。
 
 ## 本机维护
 

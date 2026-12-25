@@ -60,7 +60,7 @@
         </div>
         <div class="auth-features">
           <div><strong>Codex 代理</strong><span>个人 Token · 本机配置 · CLI 管理</span></div>
-          <div><strong>远程访问</strong><span>Codex / Qoder 项目 · 会话与实时输出</span></div>
+          <div><strong>远程访问</strong><span>Codex / Qoder / AGY 项目 · 会话与实时输出</span></div>
           <div><strong>IM 渠道</strong><span>飞书 / 钉钉 · 随时沟通与任务通知</span></div>
           <div><strong>个人助理</strong><span>SaySo 语音记录与行动整理 · 持续扩展</span></div>
         </div>
@@ -245,7 +245,7 @@
           <div class="orbit">↗</div>
           <h2>工作，从这里继续。</h2>
           <p>选择客户端上的项目。<br />你的请求在自己的电脑上执行。</p>
-          <span>Codex 和 Qoder 均为可选能力</span>
+          <span>Codex、Qoder 和 Antigravity (agy) 均为可选能力</span>
         </div>
         <section id="session-body" class="chat-body" hidden>
           <div id="chat-scroll" class="chat-scroll" tabindex="0" aria-label="会话消息">
@@ -361,7 +361,7 @@
         <details><summary>配置文件、备份和恢复</summary><p>使用 CODEX_HOME 指定的目录，默认 ~/.codex/config.toml。修改前在同目录创建 config.toml.backup-*，保留模型、项目和其他 provider 设置。凭据只保存在受保护的本机配置内。恢复时先退出 Codex 和远程任务，再用对应备份替换 config.toml。</p></details>
         <details><summary>Codex App、旧会话和官方账号功能</summary><p>代理承接模型调用。桌面端的账号资料、云端任务和插件仍使用官方服务。更新配置后请完全退出并重新打开 App，先新建本地会话验证；旧会话可能保留原来的 provider。不要用旧连接助手的「更新配置」覆盖这里生成的配置。</p><p>Windows App 安装与升级会打开 Microsoft Store 产品页面，由当前登录用户完成；macOS 使用 Homebrew 的 codex-app。若 App 通过其他渠道安装，请使用其内置更新或官方安装器。</p><p><a href="https://openai.com/codex/" target="_blank" rel="noreferrer">官方 Codex 下载 ↗</a> · <a href="/openai/docs" target="_blank" rel="noreferrer">原连接助手与登录指引 ↗</a></p></details>
         <details><summary>只绑定、不启动；启动和停止远程 Agent</summary><p>Windows MSI 安装自动服务；未绑定时服务等待本机配置。remote-agent connect 绑定并配置服务，可加 --no-start 暂不连接。Codex Token 配置不会创建远程绑定。以后使用 remote-agent start / stop 控制服务；绑定和历史保留。Windows 服务配置需要管理员授权，由 Windows Service 维持进程。Linux 启动服务需要 systemd 用户会话。</p></details>
-        <details><summary>客户端、项目与三类会话如何协作</summary><p>客户端是一台设备；项目是工作目录与 Codex / Qoder 执行器。每个项目固定置顶一个 SaySo 入口，并可绑定一个飞书/钉钉渠道会话，其余为 Web 会话。SaySo Action 和渠道助理可以创建新的 Web 会话来执行工作；Web 会话可通过客户端工具查询同账号其他客户端/项目、发起跨设备任务，并通知项目的 IM 渠道。</p></details>
+        <details><summary>客户端、项目与三类会话如何协作</summary><p>客户端是一台设备；项目是工作目录与 Codex / Qoder / Antigravity (agy) 执行器。每个项目固定置顶一个 SaySo 入口，并可绑定一个飞书/钉钉渠道会话，其余为 Web 会话。SaySo Action 和渠道助理可以创建新的 Web 会话来执行工作；Web 会话可通过客户端工具查询同账号其他客户端/项目、发起跨设备任务，并通知项目的 IM 渠道。</p></details>
       </section>
       <section id="platform-tokens" class="platform-panel" hidden>
         <h3>我的代理 Token</h3><p class="muted">绑定设备时自动创建，也可以手动创建。Token 属于申请它的平台账号；复制后请妥善保管。</p>
@@ -454,6 +454,13 @@
         <p class="small muted">仅安装、不修改模型配置：<code id="provider-setup-install"></code>。已有配置会备份，项目、会话和录音保留。</p>
       </section>
       <section id="provider-setup-qoder" hidden><p>请在目标客户端安装并登录 Qoder CLI，再重启客户端服务并重新连接网页。Qoder 编辑器的同名启动器不能代替 Qoder CLI。</p></section>
+      <section id="provider-setup-agy" hidden>
+        <ol class="setup-steps">
+          <li>如需通过 139 转发访问 Google / Antigravity 服务，先在目标客户端开启 <code>remote-agent web-proxy on</code>。</li>
+          <li>安装官方 Antigravity CLI（Windows PowerShell 运行 <code>irm https://antigravity.google/cli/install.ps1 | iex</code>；macOS / Linux 运行 <code>curl -fsSL https://antigravity.google/cli/install.sh | bash</code>）。</li>
+          <li>运行 <code>agy login</code> 完成登录（或按官方文档配置 <code>GEMINI_API_KEY</code> / ADC），重启客户端服务并重新连接网页；Windows 重启服务需要管理员权限。</li>
+        </ol>
+      </section>
     </dialog>
     <dialog id="service-dialog">
       <div class="dialog-head">
@@ -464,7 +471,7 @@
         <button class="icon-button close-dialog" aria-label="关闭">×</button>
       </div>
       <p class="muted">
-        选择项目使用的 Codex 或 Qoder，并填写目标电脑上的工作目录。执行器需在目标电脑安装并登录。
+        选择项目使用的 Codex、Qoder 或 Antigravity (agy)，并填写目标电脑上的工作目录。执行器需在目标电脑安装并登录。
       </p>
       <form id="service-form">
         <label

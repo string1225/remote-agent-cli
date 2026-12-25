@@ -20,6 +20,11 @@ func TestCompletionSelectsFinalAssistantMessage(t *testing.T) {
 {"type":"assistant","message":{"content":[{"text":"assistant candidate"}]}}
 {"type":"result","result":"最终结论：检查通过"}
 `, "最终结论：检查通过"},
+		{"agy", `{"event":"init","conversation_id":"agy-conv-1","init":{"cwd":"/repo","tools":["run_command"],"permission_mode":"always-proceed"}}
+{"event":"step_update","step_update":{"conversation_id":"agy-conv-1","step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"go test"},"output":"tool output"}}}
+{"event":"step_update","step_update":{"conversation_id":"agy-conv-1","step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"streamed"}}
+{"event":"result","result":{"conversation_id":"agy-conv-1","status":"SUCCESS","response":"最终结论：agy 检查通过"}}
+`, "最终结论：agy 检查通过"},
 		{"commentary-only", `{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"仍在处理"}}
 `, ""},
 	} {

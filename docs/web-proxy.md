@@ -41,6 +41,7 @@ Windows 的 `on/off` 管理当前用户系统代理；三平台均同步当前�
 | `github.com`、`githubusercontent.com`、`githubassets.com` 及其子域 | 经 139，覆盖 API、raw、codeload、发布附件和 LFS |
 | `chatgpt.com` 及 `*.chatgpt.com` | 经 139，包含 CONNECT 内的 HTTPS/WSS |
 | `openai.com`、`google.com` 及其子域 | 经 139，包含 API 和网页路径 |
+| `antigravity.google`、`googleapis.com`、`googleusercontent.com`、`gstatic.com`、`pki.goog`、`gvt1.com`、`gvt2.com` 及其子域，以及 `auth.cloud.google`、`antigravity-cli-auto-updater-974169037036.us-central1.run.app`、`antigravity-hub-auto-updater-974169037036.us-central1.run.app`、`us-central1-apt.pkg.dev` | 经 139，覆盖 Antigravity (`agy`) 安装/更新、OAuth/SSO 登录、Cloud Code / AI Code / Gemini / Vertex API 与资源下载 |
 | 其他目标 | 客户端直接连接，正常放行 HTTP/HTTPS；不要求 139 在线 |
 
 139 中转仅接受规则内域名的 80/443；中转目标其他端口明确报错，不回退直连。其他站点的 CONNECT 允许有效目标端口。该服务是显式 HTTP 代理，不会接管未指定代理的应用流量。

@@ -69,12 +69,15 @@ func TestOutputWriterUTF8(t *testing.T) {
 	}
 }
 func TestProviderPermissions(t *testing.T) {
-	for _, name := range []string{"codex", "qoder"} {
+	for _, name := range []string{"codex", "qoder", "agy"} {
 		args := strings.Join(providerArgs(name, false), " ")
 		if name == "codex" && (!strings.Contains(args, "danger-full-access") || !strings.Contains(args, `approval_policy="never"`)) {
 			t.Fatal(args)
 		}
 		if name == "qoder" && !strings.Contains(args, "bypass_permissions") {
+			t.Fatal(args)
+		}
+		if name == "agy" && (!strings.Contains(args, "--dangerously-skip-permissions") || !strings.Contains(args, "--input-format stream-json") || !strings.Contains(args, "--output-format stream-json") || !strings.Contains(args, "--no-server")) {
 			t.Fatal(args)
 		}
 	}

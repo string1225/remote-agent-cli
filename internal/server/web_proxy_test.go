@@ -73,7 +73,12 @@ func TestWebProxyRelayAuthenticatesBeforeDialAndRestrictsTargets(t *testing.T) {
 		{"github.com:80", credential, "", true, 502},
 		{"api.openai.com:443", credential, "", true, 502},
 		{"www.google.com:443", credential, "", true, 502},
+		{"antigravity.google:443", credential, "", true, 502},
+		{"daily-cloudcode-pa.googleapis.com:443", credential, "", true, 502},
+		{"storage.googleapis.com:443", credential, "", true, 502},
+		{"antigravity-cli-auto-updater-974169037036.us-central1.run.app:443", credential, "", true, 502},
 		{"chatgpt.com.evil.test:443", credential, "", true, 403},
+		{"evil.run.app:443", credential, "", true, 403},
 	} {
 		r := httptest.NewRequest("GET", "/api/agent/web-proxy?id="+id+"&target="+url.QueryEscape(item.target), nil)
 		r.Header.Set("Authorization", "Bearer "+item.token)
@@ -88,7 +93,7 @@ func TestWebProxyRelayAuthenticatesBeforeDialAndRestrictsTargets(t *testing.T) {
 			t.Fatalf("%s: got %d: %s", item.target, w.Code, w.Body.String())
 		}
 	}
-	if calls.Load() != 6 {
+	if calls.Load() != 10 {
 		t.Fatal("denied request dialed network", calls.Load())
 	}
 	if err := s.Store.Revoke("owner", id); err != nil {
@@ -98,7 +103,7 @@ func TestWebProxyRelayAuthenticatesBeforeDialAndRestrictsTargets(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+credential)
 	w := httptest.NewRecorder()
 	s.serveWebProxy(w, r, dial)
-	if w.Code != 401 || calls.Load() != 6 {
+	if w.Code != 401 || calls.Load() != 10 {
 		t.Fatal("revoked device admitted")
 	}
 }

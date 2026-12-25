@@ -335,7 +335,7 @@ func ConfigureWindowsService(p ServiceProfile, noStart bool) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	for _, path := range []string{p.Environment["CODEX_HOME"], filepath.Join(p.Environment["USERPROFILE"], ".qoder"), skillDirectory} {
+	for _, path := range []string{p.Environment["CODEX_HOME"], filepath.Join(p.Environment["USERPROFILE"], ".qoder"), filepath.Join(p.Environment["USERPROFILE"], ".gemini"), skillDirectory} {
 		if info, e := os.Stat(path); e == nil && info.IsDir() {
 			if err = grantDirectory(path, "M"); err != nil {
 				return err
@@ -351,7 +351,7 @@ func ConfigureWindowsService(p ServiceProfile, noStart bool) (resultErr error) {
 			}
 		}
 	}
-	for _, key := range []string{"RA_CODEX_PATH", "RA_QODER_PATH"} {
+	for _, key := range []string{"RA_CODEX_PATH", "RA_QODER_PATH", "RA_AGY_PATH"} {
 		if path := p.Environment[key]; path != "" {
 			if info, e := os.Stat(path); e == nil && !info.IsDir() {
 				if err = grantDirectory(filepath.Dir(path), "RX"); err != nil {

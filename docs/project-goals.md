@@ -19,12 +19,12 @@
 | 能力 | 当前实现 | 尚需验证或补齐 |
 | --- | --- | --- |
 | 服务器 | 账号/设备注册与撤销、心跳、网页、项目目录、机器人唯一绑定、139 WebSocket 中转 | 多节点扩展留待后续 |
-| Web 代理与 Codex 技能 | 默认关闭的 web-proxy，GitHub/ChatGPT/OpenAI/Google 经 139，其他 HTTP/HTTPS 直连；Windows on/off 经就绪检查联动系统代理并保留恢复点；139 Fake-IP DNS 可信回退；Codex 安装/更新/setup 自动安装 skill | 真实浏览器、Git/LFS、各站点 HTTPS/WSS 与 Windows Service 冷启动持续验收，见 [使用说明](web-proxy.md) |
+| Web 代理与 Codex 技能 | 默认关闭的 web-proxy，GitHub/ChatGPT/OpenAI/Google/Antigravity (`agy`) 经 139，其他 HTTP/HTTPS 直连；Windows on/off 经就绪检查联动系统代理并保留恢复点；139 Fake-IP DNS 可信回退；Codex 安装/更新/setup 自动安装 skill | 真实浏览器、Git/LFS、各站点 HTTPS/WSS 与 Windows Service 冷启动持续验收，见 [使用说明](web-proxy.md) |
 | Windows 安装 | x64/ARM64 MSI、自动 Windows Service、失败恢复、旧任务迁移、保留数据升级/回滚；不新建计划任务 | 发布者签名、原生 ARM64、真实整机冷启动/退出桌面验收 |
 | Windows 业务更新 | MSI 1.1 固定宿主 + SYSTEM 更新服务，HTTPS 站点发布的无签名 core、普通用户命令/后台检查、事务切换/上一稳定版回退，日常无需 MSI/UAC；宿主 1/2 需一次管理员替换并保留旧状态 | 一次性管理员 runner 的真实 MSI/SCM 验收，原生 ARM64、断电与冷启动/退出桌面验收 |
 | macOS/Linux 远程更新 | 客户端菜单从绑定 HTTPS 站点发起无签名更新，空闲检查、原子替换、保留 PID 重新加载、启动中断回退及进度持久化，不改写服务注册；旧客户端需先命令行升级一次 | 原生进程测试及回退测试；真实 LaunchAgent/systemd 的开机、退出登录与原生 ARM64 环境单独验收，见 [客户端维护](client-maintenance.md) |
-| 本机任务 | Codex danger-full-access/never、Qoder bypass_permissions；Web/IM/SaySo 统一完整授权，旧配置内存迁移；输出/取消/超时、同设备多会话并发，同会话按序执行 | 独立通用命令 API 仍待实现；旧 Windows RX 项目目录需运行 connect 重新配置服务 ACL |
-| 工具和安装 | Codex/Qoder CLI 检测，区分 Qoder 编辑器启动器；本机 Codex 安装更新与平台代理配置；Windows App 打开商店页 | 完整 App 版本检测、网页通用代理配置/安装操作及服务到用户桌面协作仍待补齐 |
+| 本机任务 | Codex danger-full-access/never、Qoder bypass_permissions、Antigravity (`agy`) `--dangerously-skip-permissions` + `stream-json`；Web/IM/SaySo 统一完整授权，旧配置内存迁移；输出/取消/超时、同设备多会话并发，同会话按序执行 | 独立通用命令 API 仍待实现；旧 Windows RX 项目目录需运行 connect 重新配置服务 ACL；真实 `agy` 登录与端到端会话仍需在目标设备验收 |
+| 工具和安装 | Codex/Qoder/Antigravity (`agy`) CLI 检测，区分 Qoder 编辑器启动器；本机 Codex 安装更新与平台代理配置；Windows App 打开商店页 | 完整 App 版本检测、网页通用代理配置/安装操作及服务到用户桌面协作仍待补齐 |
 | 项目与会话 | 保留原 Service ID，统一工作台/IM/SaySo 映射，保留原生上下文与旧数据；用户输入只进入当前会话；会话可直接执行或自行派生、读取/等待/继续/取消直接子任务 | 真实目标设备的各 CLI/MCP 版本需验收 |
 | IM | 飞书/钉钉客户端长连接、默认开放所有人、自动识别私聊/群聊并隔离会话、渠道/对方名称、Markdown、当前会话最终回答投递及显式消息；飞书 THINKING 表情及持久清理 | 真实收发/权限/断网验收；钉钉机器人暂无相应消息表情 API，本版本明确返回不支持 |
 | SaySo | 每项目置顶入口，右侧讨论/录音/分析/Action；确认派发后新建同项目 Web 会话 | 真实录音与模型端到端需要已授权麦克风和目标模型 |

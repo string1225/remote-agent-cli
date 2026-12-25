@@ -4,11 +4,78 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/string1225/remote-agent-cli/internal/protocol"
 )
+
+func agyToolMetadata(step agyStepUpdate) (kind, name string) {
+	toolName := step.ToolName
+	if toolName == "" && step.ToolInfo != nil {
+		toolName = step.ToolInfo.Name
+	}
+	switch toolName {
+	case "run_command":
+		kind = "command_execution"
+		if step.ToolInfo != nil && len(step.ToolInfo.Parameters) > 0 {
+			var params struct {
+				CommandLine string `json:"CommandLine"`
+				Command     string `json:"command"`
+			}
+			if json.Unmarshal(step.ToolInfo.Parameters, &params) == nil {
+				if params.CommandLine != "" {
+					return kind, activityName(params.CommandLine)
+				}
+				if params.Command != "" {
+					return kind, activityName(params.Command)
+				}
+			}
+		}
+		return kind, "run_command"
+	case "call_mcp_tool":
+		kind = "mcp_tool_call"
+		if step.ToolInfo != nil && len(step.ToolInfo.Parameters) > 0 {
+			var params struct {
+				ServerName string `json:"ServerName"`
+				ToolName   string `json:"ToolName"`
+			}
+			if json.Unmarshal(step.ToolInfo.Parameters, &params) == nil && params.ServerName != "" && params.ToolName != "" {
+				return kind, activityName(params.ServerName + "/" + params.ToolName)
+			}
+		}
+		return kind, "call_mcp_tool"
+	case "write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content":
+		return "file_change", "修改文件"
+	case "search_web":
+		return "web_search", "搜索网页"
+	default:
+		if strings.HasPrefix(toolName, "mcp_") {
+			return "mcp_tool_call", activityName(toolName)
+		}
+		return "tool", activityName(toolName)
+	}
+}
+
+func (t *transcript) recordAgyActivity(step agyStepUpdate) error {
+	if t.activity == nil {
+		return nil
+	}
+	kind, name := agyToolMetadata(step)
+	id := fmt.Sprintf("agy-step-%d", step.StepIndex)
+	status := "running"
+	if step.State != "" && !strings.EqualFold(step.State, "ACTIVE") {
+		status = "completed"
+		if strings.EqualFold(step.State, "ERROR") || strings.EqualFold(step.State, "FAILED") {
+			status = "failed"
+		}
+		if step.ToolInfo != nil && step.ToolInfo.Error != nil && (step.ToolInfo.Error.Message != "" || step.ToolInfo.Error.Type != "") {
+			status = "failed"
+		}
+	}
+	return t.emitActivity(protocol.RunActivity{ID: id, Kind: kind, Name: name, Status: status})
+}
 
 func activityName(value string) string {
 	return soBound(strings.SplitN(strings.ReplaceAll(value, "\r", ""), "\n", 2)[0], 600)

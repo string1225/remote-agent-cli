@@ -42,7 +42,8 @@
       if (!project.archivedAt || project.scope) continue;
       count++;
       const row = node("div", undefined, "archived-project-row"), info = node("div");
-      info.append(node("strong", project.name || "未命名项目"), node("p", `${agent.name} · ${project.provider === "qoder" ? "Qoder" : "Codex"} · ${agent.online ? "在线" : "离线"}`, "muted"));
+      const providerLabel = project.provider === "qoder" ? "Qoder" : project.provider === "agy" ? "Antigravity" : "Codex";
+      info.append(node("strong", project.name || "未命名项目"), node("p", `${agent.name} · ${providerLabel} · ${agent.online ? "在线" : "离线"}`, "muted"));
       const restore = node("button", "恢复", "secondary"); restore.type = "button";
       restore.setAttribute("aria-label", `恢复 ${project.name || "未命名项目"}（${agent.name}）`);
       restore.onclick = async () => {

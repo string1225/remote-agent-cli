@@ -26,7 +26,7 @@ func linuxUnit(exe, config string) string {
 	unit := linuxUnitMarker + "\n[Unit]\nDescription=Remote Agent CLI\nStartLimitIntervalSec=0\n\n[Service]\nType=simple\n" +
 		linuxExecStart(exe, config) + "\nWorkingDirectory=~" +
 		"\nRestart=always\nRestartSec=5\nTimeoutStopSec=15\nKillMode=control-group\nUMask=0077\n"
-	for _, key := range []string{"PATH", "RA_CODEX_PATH", "RA_QODER_PATH"} {
+	for _, key := range []string{"PATH", "RA_CODEX_PATH", "RA_QODER_PATH", "RA_AGY_PATH"} {
 		if value := os.Getenv(key); value != "" {
 			unit += "Environment=" + systemdQuote(key+"="+value) + "\n"
 		}

@@ -22,20 +22,34 @@ func Address(authority string) (string, error) {
 	return net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), strconv.Itoa(number)), nil
 }
 
-// RelayHost matches names on label boundaries, including bare chatgpt.com.
+// RelayHost matches names on label boundaries, including bare chatgpt.com and
+// Antigravity/Google service domains, plus exact official updater hostnames.
 // Other hosts are connected directly by the client, never by the server.
 func RelayHost(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	for _, domain := range []string{"github.com", "githubusercontent.com", "githubassets.com", "chatgpt.com", "openai.com", "google.com"} {
+	for _, domain := range []string{
+		"github.com", "githubusercontent.com", "githubassets.com",
+		"chatgpt.com", "openai.com",
+		"google.com", "antigravity.google", "googleapis.com",
+		"googleusercontent.com", "gstatic.com", "pki.goog",
+		"gvt1.com", "gvt2.com",
+	} {
 		if host == domain || strings.HasSuffix(host, "."+domain) {
 			return true
 		}
 	}
+	switch host {
+	case "auth.cloud.google",
+		"antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+		"antigravity-hub-auto-updater-974169037036.us-central1.run.app",
+		"us-central1-apt.pkg.dev":
+		return true
+	}
 	return false
 }
 
-// Target is the server's allowlist: GitHub, its assets, and ChatGPT over web
-// ports. A relay-selected host on another port must fail rather than go direct.
+// Target is the server's allowlist: GitHub, ChatGPT/OpenAI, and Google/Antigravity
+// over web ports. A relay-selected host on another port must fail rather than go direct.
 func Target(authority string) (string, error) {
 	target, err := Address(authority)
 	if err != nil {

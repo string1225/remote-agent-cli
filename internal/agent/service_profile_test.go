@@ -18,7 +18,9 @@ func TestServiceProfileRetainsPathsWithoutCopyingCredentials(t *testing.T) {
 	t.Setenv("CODEX_HOME", filepath.Join(dir, "custom-codex"))
 	t.Setenv("RA_CODEX_PATH", filepath.Join(dir, "absent-codex"))
 	t.Setenv("RA_QODER_PATH", filepath.Join(dir, "absent-qoder"))
+	t.Setenv("RA_AGY_PATH", filepath.Join(dir, "absent-agy"))
 	t.Setenv("OPENAI_API_KEY", "private-model-token")
+	t.Setenv("GEMINI_API_KEY", "private-gemini-token")
 	t.Setenv("HTTP_PROXY", "http://private-proxy-token@localhost")
 	p, err := CaptureServiceProfile(config)
 	if err != nil {
@@ -29,7 +31,7 @@ func TestServiceProfileRetainsPathsWithoutCopyingCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(output)
-	for _, secret := range []string{"private-device-token", "private-model-token", "private-proxy-token"} {
+	for _, secret := range []string{"private-device-token", "private-model-token", "private-gemini-token", "private-proxy-token"} {
 		if strings.Contains(string(data), secret) {
 			t.Fatal("service profile leaked credentials")
 		}

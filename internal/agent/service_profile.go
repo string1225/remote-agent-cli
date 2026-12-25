@@ -20,7 +20,7 @@ type ServiceProfile struct {
 var serviceEnvironmentKeys = map[string]bool{
 	"USERPROFILE": true, "HOME": true, "HOMEDRIVE": true, "HOMEPATH": true,
 	"APPDATA": true, "LOCALAPPDATA": true, "CODEX_HOME": true, "PATH": true,
-	"RA_CODEX_PATH": true, "RA_QODER_PATH": true,
+	"RA_CODEX_PATH": true, "RA_QODER_PATH": true, "RA_AGY_PATH": true,
 }
 
 func CaptureServiceProfile(config string) (ServiceProfile, error) {
@@ -53,10 +53,13 @@ func CaptureServiceProfile(config string) (ServiceProfile, error) {
 	}
 	for name, provider := range Detect() {
 		if provider.Available {
-			if name == "codex" {
+			switch name {
+			case "codex":
 				p.Environment["RA_CODEX_PATH"] = provider.Path
-			} else {
+			case "qoder":
 				p.Environment["RA_QODER_PATH"] = provider.Path
+			case "agy":
+				p.Environment["RA_AGY_PATH"] = provider.Path
 			}
 		}
 	}

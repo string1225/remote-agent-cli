@@ -82,12 +82,15 @@ func (t *transcript) line(stream, line string) error {
 		return nil
 	}
 	var e struct {
-		Type      string          `json:"type"`
-		ThreadID  string          `json:"thread_id"`
-		SessionID string          `json:"session_id"`
-		Result    string          `json:"result"`
-		Message   json.RawMessage `json:"message"`
-		Item      struct {
+		Type           string          `json:"type"`
+		Event          json.RawMessage `json:"event"`
+		ConversationID string          `json:"conversation_id"`
+		StepUpdate     json.RawMessage `json:"step_update"`
+		ThreadID       string          `json:"thread_id"`
+		SessionID      string          `json:"session_id"`
+		Result         json.RawMessage `json:"result"`
+		Message        json.RawMessage `json:"message"`
+		Item           struct {
 			ID      string `json:"id"`
 			Type    string `json:"type"`
 			Text    string `json:"text"`
@@ -99,16 +102,13 @@ func (t *transcript) line(stream, line string) error {
 			Name    string `json:"name"`
 			Status  string `json:"status"`
 		} `json:"item"`
-		Event struct {
-			Type  string `json:"type"`
-			Delta struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"delta"`
-		} `json:"event"`
 	}
 	if json.Unmarshal([]byte(line), &e) != nil {
 		return t.text(stream, line+"\n")
+	}
+	var agyEvent string
+	if len(e.Event) > 0 && json.Unmarshal(e.Event, &agyEvent) == nil && agyEvent != "" {
+		return t.agyLine(agyEvent, e.ConversationID, e.StepUpdate, e.Result)
 	}
 	if e.Type != "" && !t.jsonOutput && t.final != nil {
 		t.jsonOutput = true
@@ -173,10 +173,19 @@ func (t *transcript) line(stream, line string) error {
 		}
 		return nil
 	}
-	if e.Event.Delta.Text != "" && (e.Event.Delta.Type == "" || e.Event.Delta.Type == "text_delta") {
-		t.seen["qoder-delta"] = "yes"
-		t.seen["qoder-message"] = "yes"
-		return t.text("stdout", e.Event.Delta.Text)
+	if len(e.Event) > 0 {
+		var qoderEvent struct {
+			Type  string `json:"type"`
+			Delta struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"delta"`
+		}
+		if json.Unmarshal(e.Event, &qoderEvent) == nil && qoderEvent.Delta.Text != "" && (qoderEvent.Delta.Type == "" || qoderEvent.Delta.Type == "text_delta") {
+			t.seen["qoder-delta"] = "yes"
+			t.seen["qoder-message"] = "yes"
+			return t.text("stdout", qoderEvent.Delta.Text)
+		}
 	}
 	if e.Type == "assistant" {
 		// Keep the completed message even when deltas already populated the UI.
@@ -222,14 +231,17 @@ func (t *transcript) line(stream, line string) error {
 			}
 		}
 	}
-	if e.Type == "result" && e.Result != "" {
-		if t.final != nil {
-			if err := t.final(e.Result); err != nil {
-				return err
+	if e.Type == "result" && len(e.Result) > 0 {
+		var resultText string
+		if json.Unmarshal(e.Result, &resultText) == nil && resultText != "" {
+			if t.final != nil {
+				if err := t.final(resultText); err != nil {
+					return err
+				}
 			}
-		}
-		if t.seen["qoder-message"] == "" {
-			return t.text("stdout", e.Result+"\n")
+			if t.seen["qoder-message"] == "" {
+				return t.text("stdout", resultText+"\n")
+			}
 		}
 	}
 	if e.Type == "error" || e.Type == "turn.failed" {
@@ -239,4 +251,123 @@ func (t *transcript) line(stream, line string) error {
 		return t.text(stream, line+"\n")
 	}
 	return nil
+}
+
+type agyStepUpdate struct {
+	ConversationID string `json:"conversation_id"`
+	StepIndex      int    `json:"step_index"`
+	State          string `json:"state"`
+	StepType       string `json:"step_type"`
+	ToolName       string `json:"tool_name"`
+	TextDelta      string `json:"text_delta"`
+	ToolInfo       *struct {
+		Name       string          `json:"name"`
+		Parameters json.RawMessage `json:"parameters"`
+		Error      *struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	} `json:"tool_info"`
+}
+
+func (t *transcript) agyLine(eventName, conversationID string, stepRaw, resultRaw json.RawMessage) error {
+	if !t.jsonOutput && t.final != nil {
+		t.jsonOutput = true
+		if err := t.final(""); err != nil {
+			return err
+		}
+	}
+	if conversationID != "" {
+		if err := t.native(conversationID); err != nil {
+			return err
+		}
+	}
+	switch eventName {
+	case "init":
+		return nil
+	case "step_update":
+		var step agyStepUpdate
+		if len(stepRaw) == 0 || json.Unmarshal(stepRaw, &step) != nil {
+			return nil
+		}
+		if step.ConversationID != "" {
+			if err := t.native(step.ConversationID); err != nil {
+				return err
+			}
+		}
+		if step.StepType == "agent_response" {
+			if step.TextDelta != "" {
+				t.seen["agy-delta"] = "yes"
+				if !t.structured {
+					return t.text("stdout", step.TextDelta)
+				}
+			}
+			return nil
+		}
+		if step.StepType == "tool" || step.ToolName != "" || step.ToolInfo != nil {
+			if t.activity != nil {
+				return t.recordAgyActivity(step)
+			}
+			if strings.EqualFold(step.State, "DONE") {
+				kind, name := agyToolMetadata(step)
+				if kind == "command_execution" && name != "" {
+					return t.text("tool", "$ "+name+"\n")
+				}
+				if name != "" {
+					return t.text("tool", "工具调用："+name+"\n")
+				}
+			}
+		}
+		return nil
+	case "result":
+		var res struct {
+			ConversationID   string          `json:"conversation_id"`
+			Status           string          `json:"status"`
+			Response         string          `json:"response"`
+			Error            string          `json:"error"`
+			StructuredOutput json.RawMessage `json:"structured_output"`
+		}
+		if len(resultRaw) == 0 || json.Unmarshal(resultRaw, &res) != nil {
+			return nil
+		}
+		if res.ConversationID != "" {
+			if err := t.native(res.ConversationID); err != nil {
+				return err
+			}
+		}
+		if res.Status != "" && !strings.EqualFold(res.Status, "SUCCESS") {
+			msg := strings.TrimSpace(res.Error)
+			if msg == "" {
+				msg = "Antigravity 执行未完成（状态：" + res.Status + "）"
+			}
+			if err := t.text("stderr", msg+"\n"); err != nil {
+				return err
+			}
+		}
+		response := res.Response
+		if response == "" && len(res.StructuredOutput) > 0 && string(res.StructuredOutput) != "null" {
+			response = string(res.StructuredOutput)
+		}
+		sawDelta := t.seen["agy-delta"] != ""
+		delete(t.seen, "agy-delta")
+		if response != "" {
+			if t.final != nil {
+				if err := t.final(response); err != nil {
+					return err
+				}
+			}
+			if t.structured {
+				return t.text("result", response+"\n")
+			}
+			if !sawDelta {
+				if !strings.HasSuffix(response, "\n") {
+					response += "\n"
+				}
+				return t.text("stdout", response)
+			}
+		}
+		return nil
+	default:
+		return nil
+	}
 }

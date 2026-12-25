@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -23,48 +24,91 @@ type Provider struct {
 	Error     string `json:"error,omitempty"`
 }
 
+func providerCandidates(name string) []string {
+	if path := os.Getenv("RA_" + strings.ToUpper(name) + "_PATH"); path != "" {
+		return []string{path}
+	}
+	home, _ := os.UserHomeDir()
+	switch name {
+	case "codex":
+		executable := "codex"
+		if runtime.GOOS == "windows" {
+			executable += ".exe"
+		}
+		return []string{filepath.Join(home, ".remote-agent", "bin", executable), name}
+	case "qoder":
+		return []string{"qodercli", "qoder"}
+	case "agy":
+		if runtime.GOOS == "windows" {
+			localAppData := os.Getenv("LOCALAPPDATA")
+			if localAppData == "" && home != "" {
+				localAppData = filepath.Join(home, "AppData", "Local")
+			}
+			if localAppData != "" {
+				return []string{filepath.Join(localAppData, "agy", "bin", "agy.exe"), "agy"}
+			}
+		} else if home != "" {
+			return []string{filepath.Join(home, ".local", "bin", "agy"), "agy"}
+		}
+		return []string{"agy"}
+	default:
+		return []string{name}
+	}
+}
+
+func compatibleProviderHelp(name string, runErr error, help string) bool {
+	switch name {
+	case "codex":
+		return runErr == nil && strings.Contains(help, "exec")
+	case "qoder":
+		return runErr == nil && strings.Contains(help, "--print")
+	case "agy":
+		// Antigravity CLI prints its full flag reference on --help and exits
+		// non-zero (Go flag error for -help), so verify the headless JSON flags.
+		return strings.Contains(help, "--output-format") && strings.Contains(help, "--input-format") && strings.Contains(help, "--dangerously-skip-permissions")
+	default:
+		return false
+	}
+}
+
+func incompatibleProviderError(name string) string {
+	switch name {
+	case "qoder":
+		return "command found, but it is not a compatible CLI (the Qoder editor launcher is not Qoder CLI)"
+	case "agy":
+		return "command found, but it is not a compatible Antigravity CLI (agy)"
+	default:
+		return "command found, but it is not a compatible CLI"
+	}
+}
+
 func Detect() map[string]Provider {
 	providers := map[string]Provider{}
-	for _, name := range []string{"codex", "qoder"} {
+	for _, name := range []string{"codex", "qoder", "agy"} {
 		p := Provider{Name: name}
-		candidates := []string{name}
-		if name == "codex" {
-			home, _ := os.UserHomeDir()
-			executable := "codex"
-			if runtime.GOOS == "windows" {
-				executable += ".exe"
-			}
-			candidates = []string{filepath.Join(home, ".remote-agent", "bin", executable), name}
-		}
-		if name == "qoder" {
-			candidates = []string{"qodercli", "qoder"}
-		}
-		if path := os.Getenv("RA_" + strings.ToUpper(name) + "_PATH"); path != "" {
-			candidates = []string{path}
-		}
-		for _, candidate := range candidates {
+		for _, candidate := range providerCandidates(name) {
 			path, err := exec.LookPath(candidate)
 			if err != nil {
 				continue
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			cmd := command(ctx, path, []string{"--help"})
+			if name == "agy" {
+				cmd.Env = appendEnvDefault(os.Environ(), "AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+			}
 			var output boundedBuffer
 			cmd.Stdout = &output
 			cmd.Stderr = &output
 			err = cmd.Run()
+			timedOut := ctx.Err() != nil
 			cancel()
 			help := output.String()
-			expected := "exec"
-			if name == "qoder" {
-				expected = "--print"
-			}
-			if err == nil && strings.Contains(help, expected) {
+			if !timedOut && compatibleProviderHelp(name, err, help) {
 				p.Available = true
 				p.Path = path
 				break
 			}
-			p.Error = "command found, but it is not a compatible CLI (the Qoder editor launcher is not Qoder CLI)"
+			p.Error = incompatibleProviderError(name)
 		}
 		if !p.Available && p.Error == "" {
 			p.Error = providerSetupError(name).Error()
@@ -83,7 +127,10 @@ func providerSetupError(name string) error {
 	if name == "qoder" {
 		return errors.New("Qoder CLI 未安装或不可用。请在目标客户端电脑上安装并登录 Qoder CLI（不是 Qoder 编辑器启动器），重启客户端服务后重新连接网页。")
 	}
-	return fmt.Errorf("unknown provider %q; select Codex or Qoder CLI", name)
+	if name == "agy" {
+		return errors.New("Antigravity CLI (agy) 未安装或不可用。请在目标客户端所属用户的终端安装并登录 agy（Windows PowerShell: irm https://antigravity.google/cli/install.ps1 | iex；macOS/Linux: curl -fsSL https://antigravity.google/cli/install.sh | bash；随后运行 agy login），重启客户端服务后重新连接网页。")
+	}
+	return fmt.Errorf("unknown provider %q; select Codex, Qoder, or Antigravity (agy) CLI", name)
 }
 
 type boundedBuffer struct {
@@ -110,6 +157,13 @@ func providerSessionArgs(name string, write bool, resumeID string) []string {
 		}
 		return []string{"exec", "--json", "--color", "never", "--sandbox", sandbox, "-c", "approval_policy=\"never\"", "--skip-git-repo-check", "-"}
 	}
+	if name == "agy" {
+		args := []string{"--no-server", "--input-format", "stream-json", "--output-format", "stream-json", "--dangerously-skip-permissions", "--disable-slash-commands"}
+		if resumeID != "" {
+			args = append(args, "--conversation", resumeID)
+		}
+		return args
+	}
 	// Full authorization is explicit across Web, IM and SaySo sessions.
 	mode := "bypass_permissions"
 	args := []string{"--print", "--output-format", "stream-json", "--permission-mode", mode, "--max-turns", "30"}
@@ -117,6 +171,116 @@ func providerSessionArgs(name string, write bool, resumeID string) []string {
 		args = append(args, "--resume", resumeID)
 	}
 	return args
+}
+
+func agyInputMessage(prompt string) (string, error) {
+	data, err := json.Marshal(map[string]any{
+		"event":   "user",
+		"message": map[string]string{"content": prompt},
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(data) + "\n", nil
+}
+
+func hasEnvKey(env []string, key string) bool {
+	for _, entry := range env {
+		name, _, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(name, key) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendEnvDefault(env []string, key, value string) []string {
+	if hasEnvKey(env, key) {
+		return env
+	}
+	return append(env, key+"="+value)
+}
+
+func setEnvValue(env []string, key, value string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		name, _, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(name, key) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, key+"="+value)
+}
+
+func envValue(env []string, key string) string {
+	for _, entry := range env {
+		name, value, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(name, key) {
+			return value
+		}
+	}
+	return ""
+}
+
+func mergeNoProxy(existing string, extras ...string) string {
+	var items []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(existing, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		low := strings.ToLower(part)
+		if !seen[low] {
+			seen[low] = true
+			items = append(items, part)
+		}
+	}
+	for _, extra := range extras {
+		extra = strings.TrimSpace(extra)
+		if extra == "" {
+			continue
+		}
+		low := strings.ToLower(extra)
+		if !seen[low] {
+			seen[low] = true
+			items = append(items, extra)
+		}
+	}
+	return strings.Join(items, ",")
+}
+
+func agyProcessEnv(base []string, configPath string) []string {
+	env := append([]string{}, base...)
+	env = appendEnvDefault(env, "AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+	if configPath == "" {
+		return env
+	}
+	listen, err := WebProxyAddress(configPath)
+	if err != nil || listen == "" {
+		return env
+	}
+	if hasEnvKey(env, "HTTPS_PROXY") || hasEnvKey(env, "HTTP_PROXY") || hasEnvKey(env, "ALL_PROXY") {
+		return env
+	}
+	proxyURL := "http://" + listen
+	env = append(env, "HTTP_PROXY="+proxyURL, "HTTPS_PROXY="+proxyURL)
+	if runtime.GOOS != "windows" {
+		env = append(env, "http_proxy="+proxyURL, "https_proxy="+proxyURL)
+	}
+	extras := []string{"127.0.0.1", "localhost", "::1"}
+	if cfg, err := Load(configPath); err == nil {
+		if u, err := protocol.ParseServerURL(cfg.Server); err == nil && u.Hostname() != "" {
+			extras = append(extras, u.Hostname())
+		}
+	}
+	noProxy := mergeNoProxy(envValue(env, "NO_PROXY"), extras...)
+	env = setEnvValue(env, "NO_PROXY", noProxy)
+	if runtime.GOOS != "windows" {
+		env = append(env, "no_proxy="+noProxy)
+	}
+	return env
 }
 
 type outputWriter struct {
@@ -187,14 +351,32 @@ func runProcess(ctx context.Context, p Provider, s protocol.Service, prompt stri
 		}
 		args = append(args, "-")
 	}
+	if s.Provider == "agy" {
+		if s.Model != "" && s.Model != "default" {
+			args = append(args, "--model", s.Model)
+		}
+		if s.OutputSchema != "" {
+			args = append(args, "--json-schema", s.OutputSchema)
+		}
+	}
 	args, cleanup, err := providerTools(s, args)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
+	stdinText := prompt
+	if s.Provider == "agy" {
+		stdinText, err = agyInputMessage(prompt)
+		if err != nil {
+			return err
+		}
+	}
 	cmd := command(ctx, p.Path, args)
 	cmd.Dir = s.Workspace
-	cmd.Stdin = strings.NewReader(prompt)
+	if s.Provider == "agy" {
+		cmd.Env = agyProcessEnv(os.Environ(), s.ToolConfig)
+	}
+	cmd.Stdin = strings.NewReader(stdinText)
 	cmd.Stdout = &outputWriter{send: send, id: id, stream: "stdout", cancel: cancel}
 	cmd.Stderr = &outputWriter{send: send, id: id, stream: "stderr", cancel: cancel}
 	if err := cmd.Run(); err != nil {

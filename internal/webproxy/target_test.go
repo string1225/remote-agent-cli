@@ -8,12 +8,33 @@ import (
 )
 
 func TestTargetRestrictsRelayHostsAndWebPorts(t *testing.T) {
-	for _, target := range []string{"github.com:443", "github.com:80", "API.GITHUB.COM:443", "codeload.github.com:443", "raw.githubusercontent.com:443", "release-assets.githubusercontent.com:443", "github.githubassets.com:443", "chatgpt.com:443", "ws.chatgpt.com:443", "AUTH.CHATGPT.COM:80", "chatgpt.com.:443", "github.com:0443", "openai.com:443", "api.openai.com:443", "google.com:443", "www.google.com:80"} {
+	for _, target := range []string{
+		"github.com:443", "github.com:80", "API.GITHUB.COM:443", "codeload.github.com:443",
+		"raw.githubusercontent.com:443", "release-assets.githubusercontent.com:443", "github.githubassets.com:443",
+		"chatgpt.com:443", "ws.chatgpt.com:443", "AUTH.CHATGPT.COM:80", "chatgpt.com.:443", "github.com:0443",
+		"openai.com:443", "api.openai.com:443", "google.com:443", "www.google.com:80",
+		"antigravity.google:443", "ANTIGRAVITY.GOOGLE.:443", "daily-cloudcode-pa.googleapis.com:443",
+		"cloudcode-pa.googleapis.com:443", "aicode.googleapis.com:443", "businessaicode.us.rep.googleapis.com:443",
+		"aiplatform.googleapis.com:443", "oauth2.googleapis.com:443", "storage.googleapis.com:443",
+		"generativelanguage.googleapis.com:443", "lh3.googleusercontent.com:443", "www.gstatic.com:443",
+		"c.pki.goog:80", "edgedl.me.gvt1.com:443", "auth.cloud.google:443",
+		"antigravity-cli-auto-updater-974169037036.us-central1.run.app:443",
+		"antigravity-hub-auto-updater-974169037036.us-central1.run.app:443",
+		"us-central1-apt.pkg.dev:443",
+	} {
 		if _, err := Target(target); err != nil {
 			t.Errorf("rejected %q: %v", target, err)
 		}
 	}
-	for _, target := range []string{"github.com", "github.com:22", "github.com.evil.test:443", "evilgithub.com:443", "chatgpt.com.evil.test:443", "evilchatgpt.com:443", "chatgpt.com:8443", "github.io:443", "127.0.0.1:443", "[::1]:443", "169.254.169.254:443", "user@github.com:443", "github.com/path:443", "foo..github.com:443", "-foo.github.com:443", "foo_.github.com:443"} {
+	for _, target := range []string{
+		"github.com", "github.com:22", "github.com.evil.test:443", "evilgithub.com:443",
+		"chatgpt.com.evil.test:443", "evilchatgpt.com:443", "chatgpt.com:8443", "github.io:443",
+		"antigravity.google:8443", "evilantigravity.google:443", "antigravity.google.evil.test:443",
+		"evilgoogleapis.com:443", "googleapis.com.evil.test:443", "evil.run.app:443",
+		"sub.antigravity-cli-auto-updater-974169037036.us-central1.run.app:443",
+		"evil.pkg.dev:443", "evil.cloud.google:443",
+		"127.0.0.1:443", "[::1]:443", "169.254.169.254:443", "user@github.com:443", "github.com/path:443", "foo..github.com:443", "-foo.github.com:443", "foo_.github.com:443",
+	} {
 		if _, err := Target(target); err == nil {
 			t.Errorf("accepted forbidden target %q", target)
 		}
@@ -21,12 +42,25 @@ func TestTargetRestrictsRelayHostsAndWebPorts(t *testing.T) {
 }
 
 func TestRelayHostLeavesOtherDestinationsDirect(t *testing.T) {
-	for _, host := range []string{"github.com", "api.github.com", "raw.githubusercontent.com", "chatgpt.com", "ws.chatgpt.com", "FOO.CHATGPT.COM.", "openai.com", "api.openai.com", "google.com", "www.google.com"} {
+	for _, host := range []string{
+		"github.com", "api.github.com", "raw.githubusercontent.com",
+		"chatgpt.com", "ws.chatgpt.com", "FOO.CHATGPT.COM.",
+		"openai.com", "api.openai.com", "google.com", "www.google.com",
+		"antigravity.google", "daily-cloudcode-pa.googleapis.com", "storage.googleapis.com",
+		"lh3.googleusercontent.com", "www.gstatic.com", "auth.cloud.google",
+		"antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+		"antigravity-hub-auto-updater-974169037036.us-central1.run.app",
+		"us-central1-apt.pkg.dev",
+	} {
 		if !RelayHost(host) {
 			t.Errorf("missed relay host %s", host)
 		}
 	}
-	for _, host := range []string{"example.com", "github.com.example.com", "chatgpt.com.example.com", "notchatgpt.com", "127.0.0.1", "::1", "github.io", "openai.com.evil.test", "evilgoogle.com"} {
+	for _, host := range []string{
+		"example.com", "github.com.example.com", "chatgpt.com.example.com", "notchatgpt.com",
+		"127.0.0.1", "::1", "github.io", "openai.com.evil.test", "evilgoogle.com",
+		"evilantigravity.google", "evilgoogleapis.com", "other.run.app", "other.pkg.dev", "other.cloud.google",
+	} {
 		if RelayHost(host) {
 			t.Errorf("unexpected relay host %s", host)
 		}
